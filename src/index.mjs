@@ -11,3 +11,4 @@ export * from './cockpit/cockpit-mcp.mjs';
 export * from './cockpit/cli.mjs';
 export * from './setup-cbm.mjs';
 export * from './antigravity-plugin.mjs';
+export * from './codex-plugin.mjs';

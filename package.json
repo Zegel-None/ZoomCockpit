@@ -1,10 +1,10 @@
 {
   "name": "@local/dsh-zoom-cockpit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Zero-dependency codebase knowledge graph zoom cockpit (CLI, stdio MCP, Antigravity native plugin, and DeepSeek Harness native plugin).",
+  "description": "Zero-dependency codebase knowledge graph zoom cockpit (CLI, stdio MCP, Codex Desktop plugin, Antigravity native plugin, and DeepSeek Harness native plugin).",
   "icon": "./icon.svg",
   "bin": {
     "zoom-cockpit": "./bin/zoom-cockpit.mjs"
@@ -25,6 +25,9 @@
     "rules",
     "plugin.json",
     "mcp_config.json",
+    ".codex-plugin",
+    ".mcp.json",
+    ".agents",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",

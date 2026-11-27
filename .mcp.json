@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "zoom_cockpit": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "./bin/zoom-cockpit.mjs",
+        "mcp",
+        "--require-root"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "HOME",
+        "USERPROFILE",
+        "PATH",
+        "COCKPIT_CBM_BIN",
+        "COCKPIT_CBM_CACHE_DIR"
+      ],
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 120,
+      "description": "Zero-dependency codebase knowledge graph navigation server (brief, locate, zoom, impact) with --require-root multi-workspace guard."
+    }
+  }
+}

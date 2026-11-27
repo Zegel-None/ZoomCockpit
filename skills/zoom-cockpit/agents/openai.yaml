@@ -1,0 +1,10 @@
+interface:
+  display_name: "ZoomCockpit"
+  short_description: "3-step codebase graph zoom & impact radar"
+  icon_small: "./assets/logo.svg"
+  icon_large: "./assets/logo.svg"
+  brand_color: "#0EA5E9"
+  default_prompt: "Use $zoom-cockpit to locate relevant modules, inspect compressed skeletons, and check cross-file impact."
+
+policy:
+  allow_implicit_invocation: true

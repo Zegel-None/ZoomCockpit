@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.md) | [Benchmark Methodology & 4-Baseline Comparison](./bench/METHODOLOGY.en.md)
 
-**ZoomCockpit** is a **zero-runtime-dependency** codebase knowledge graph navigation engine with first-class support for **CLI**, **stdio MCP** (Claude Code, Cursor, Codex, Windsurf), **Google Antigravity native plugins**, and **DeepSeek Harness (DSH) native host plugins**.
+**ZoomCockpit** is a **zero-runtime-dependency** codebase knowledge graph navigation engine with first-class support for **CLI**, **stdio MCP** (Claude Code, Cursor, Windsurf), **OpenAI Codex Desktop/CLI native plugins**, **Google Antigravity native plugins**, and **DeepSeek Harness (DSH) native host plugins**.
 
 It solves two recurring failure modes of AI coding agents in unfamiliar polyglot repositories:
 1. **Blind `grep` misses cross-file hidden dependencies** where the downstream collaborator shares zero lexical words with the user's task description.
@@ -61,7 +61,23 @@ cd ZoomCockpit
 node bin/zoom-cockpit.mjs setup
 ```
 
-### Option 1: Google Antigravity Native Plugin
+### Option 1: OpenAI Codex Desktop / CLI Native Plugin
+
+The repository ships native Codex plugin and marketplace manifests (`.codex-plugin/plugin.json`, `.mcp.json`, `.agents/plugins/marketplace.json`, and `skills/zoom-cockpit/agents/openai.yaml`). Install with one command:
+
+```bash
+node bin/zoom-cockpit.mjs setup --codex
+node bin/zoom-cockpit.mjs setup --codex --check
+node bin/zoom-cockpit.mjs setup --codex --uninstall
+```
+
+Or install directly via Codex CLI:
+```bash
+codex plugin marketplace add Zegel-None/ZoomCockpit
+codex plugin add zoom-cockpit@zoom-cockpit
+```
+
+### Option 2: Google Antigravity Native Plugin
 
 The repository ships native Antigravity plugin manifests (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `skills/zoom-cockpit/SKILL.md`). Install into `~/.gemini/config/plugins/zoom-cockpit/` with one command:
 
@@ -73,13 +89,13 @@ node bin/zoom-cockpit.mjs setup --antigravity --uninstall
 
 Enabling the plugin mounts the `zoom-cockpit_cockpit` stdio MCP server (`brief`, `locate`, `zoom`, `impact` in `--require-root` multi-workspace safety mode with persistent SQLite cache), the bundled `zoom-cockpit` skill, and the `rules/AGENTS.md` routing rule under one toggle.
 
-### Option 2: DeepSeek Harness (DSH) Native Plugin
+### Option 3: DeepSeek Harness (DSH) Native Plugin
 
 The repository root is a zero-build **DSH Host Plugin Bundle** (`@local/dsh-zoom-cockpit`):
 1. Open **Plugins → Add plugin** in DSH (or ask the DSH Agent to run `plugin_manager` `install_bundle`) and point it to `/absolute/path/to/ZoomCockpit`.
 2. Enabling the plugin registers 4 concurrent-safe tools (`cockpit_brief`, `cockpit_locate`, `cockpit_zoom`, `cockpit_impact`) plus the bundled `zoom-cockpit` skill.
 
-### Option 3: stdio MCP Server (Claude Code / Cursor / Windsurf)
+### Option 4: stdio MCP Server (Claude Code / Cursor / Windsurf)
 
 ```json
 {
@@ -93,7 +109,7 @@ The repository root is a zero-build **DSH Host Plugin Bundle** (`@local/dsh-zoom
 ```
 > Append `"--require-root"` to `args` when running globally across multiple workspaces so every tool call must pass an explicit `root` path.
 
-### Option 4: Standalone CLI
+### Option 5: Standalone CLI
 
 ```bash
 node bin/zoom-cockpit.mjs brief --root /path/to/repo
