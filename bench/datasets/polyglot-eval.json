@@ -1,0 +1,194 @@
+[
+  {
+    "id": "L01",
+    "split": "lexical",
+    "lang": "ts",
+    "query": "handleGatewayRequest 429 retryAfterMs rate limit route",
+    "gold": ["services/gateway/http-router.ts", "services/gateway/sliding-quota.ts"],
+    "note": "Direct lexical query referencing gateway handler and rate-limit status fields."
+  },
+  {
+    "id": "L02",
+    "split": "lexical",
+    "lang": "ts",
+    "query": "Bearer HMAC timingSafeEqual session token signature verification",
+    "gold": ["services/gateway/token-envelope.ts"],
+    "note": "Direct lexical query referencing crypto primitives in token-envelope.ts."
+  },
+  {
+    "id": "L03",
+    "split": "lexical",
+    "lang": "ts",
+    "query": "VIP20 voucher rebateCents VAT tax rounding calculation",
+    "gold": ["services/checkout/pricing-rules.ts"],
+    "note": "Direct lexical query referencing promo code and tax calculation identifiers."
+  },
+  {
+    "id": "L04",
+    "split": "lexical",
+    "lang": "ts",
+    "query": "transactional outbox stageOutboxEnvelope drainUndispatchedBatch",
+    "gold": ["services/checkout/outbox-relay.ts"],
+    "note": "Direct lexical query naming outbox functions."
+  },
+  {
+    "id": "L05",
+    "split": "lexical",
+    "lang": "ts",
+    "query": "filterStorefrontCatalog category maxPriceCents stock filter",
+    "gold": ["services/catalog/product-search.ts"],
+    "note": "Direct lexical query for storefront catalog search."
+  },
+  {
+    "id": "L06",
+    "split": "lexical",
+    "lang": "py",
+    "query": "verify_webhook_digest WEBHOOK_TOLERANCE_SEC hmac compare_digest",
+    "gold": ["workers/billing/psp_signature.py"],
+    "note": "Direct lexical query for Python PSP webhook HMAC verification."
+  },
+  {
+    "id": "L07",
+    "split": "lexical",
+    "lang": "py",
+    "query": "post_balanced_legs debit_acct credit_acct compute_trial_balance",
+    "gold": ["workers/billing/double_entry_book.py"],
+    "note": "Direct lexical query for double-entry ledger functions."
+  },
+  {
+    "id": "L08",
+    "split": "lexical",
+    "lang": "py",
+    "query": "park_poison_event exponential backoff quarantine_bin",
+    "gold": ["workers/billing/dead_letter_sink.py"],
+    "note": "Direct lexical query for dead-letter quarantine queue."
+  },
+  {
+    "id": "L09",
+    "split": "lexical",
+    "lang": "py",
+    "query": "rapid_micro card_hash score_card_fingerprint velocity fraud",
+    "gold": ["workers/risk/velocity_detector.py"],
+    "note": "Direct lexical query for card velocity fraud scoring."
+  },
+  {
+    "id": "L10",
+    "split": "lexical",
+    "lang": "py",
+    "query": "summarize_conversion_funnel cohort conversion_rate",
+    "gold": ["workers/analytics/funnel_aggregator.py"],
+    "note": "Direct lexical query for analytics conversion funnel."
+  },
+  {
+    "id": "L11",
+    "split": "lexical",
+    "lang": "go",
+    "query": "CompareAndSwapStock Warehouse optimistic version counter",
+    "gold": ["engine/inventory/cas_ledger.go"],
+    "note": "Direct lexical query for Go atomic stock CAS."
+  },
+  {
+    "id": "L12",
+    "split": "lexical",
+    "lang": "go",
+    "query": "LookupShardSlot FNV-1a 16 cache shards",
+    "gold": ["engine/cache/lru_shard.go"],
+    "note": "Direct lexical query for Go FNV-1a cache sharding."
+  },
+  {
+    "id": "H01",
+    "split": "hidden",
+    "lang": "ts",
+    "query": "cartPayload promoCode totalCents orchestrator",
+    "gold": ["services/checkout/replay-fence.ts"],
+    "note": "Caller order-orchestrator.ts owns cartPayload/promoCode/totalCents; hidden collaborator replay-fence.ts has 0 raw or subword overlap and is reached via IMPORTS/CALLS acquireSlotFingerprint."
+  },
+  {
+    "id": "H02",
+    "split": "hidden",
+    "lang": "ts",
+    "query": "cartPayload promoCode taxCents orchestrator",
+    "gold": ["services/checkout/outbox-relay.ts"],
+    "note": "Caller order-orchestrator.ts owns cartPayload/promoCode/taxCents; hidden collaborator outbox-relay.ts has 0 raw or subword overlap and is reached via IMPORTS/CALLS stageOutboxEnvelope."
+  },
+  {
+    "id": "H03",
+    "split": "hidden",
+    "lang": "ts",
+    "query": "HttpRequest authorization unauthenticated 401 route_not_found",
+    "gold": ["services/gateway/token-envelope.ts"],
+    "note": "Caller http-router.ts owns HttpRequest/authorization/unauthenticated; hidden collaborator token-envelope.ts has 0 lexical overlap and is reached via IMPORTS/CALLS verifyBearerEnvelope."
+  },
+  {
+    "id": "H04",
+    "split": "hidden",
+    "lang": "ts",
+    "query": "HttpRequest retryAfterMs 429 status router",
+    "gold": ["services/gateway/sliding-quota.ts"],
+    "note": "Caller http-router.ts owns HttpRequest/retryAfterMs/429; hidden collaborator sliding-quota.ts has 0 lexical overlap and is reached via IMPORTS/CALLS evaluateRateWindow."
+  },
+  {
+    "id": "H05",
+    "split": "hidden",
+    "lang": "ts",
+    "query": "flushReceiptNotifications SMTP sent notifications",
+    "gold": ["services/checkout/outbox-relay.ts"],
+    "note": "Cross-domain caller email-dispatcher.ts owns flushReceiptNotifications/SMTP; hidden collaborator outbox-relay.ts has 0 lexical overlap and is reached via IMPORTS/CALLS drainUndispatchedBatch."
+  },
+  {
+    "id": "H06",
+    "split": "hidden",
+    "lang": "py",
+    "query": "settlement bad_signature journal_tx receivable",
+    "gold": ["workers/billing/psp_signature.py"],
+    "note": "Caller settlement_consumer.py owns settlement/bad_signature/journal_tx; hidden collaborator psp_signature.py has 0 lexical overlap and is reached via IMPORTS/CALLS verify_webhook_digest."
+  },
+  {
+    "id": "H07",
+    "split": "hidden",
+    "lang": "py",
+    "query": "execute_partial_refund contra_refund reversal",
+    "gold": ["workers/billing/double_entry_book.py"],
+    "note": "Caller refund_reversal.py owns execute_partial_refund/contra_refund; hidden collaborator double_entry_book.py has 0 lexical overlap and is reached via IMPORTS/CALLS post_balanced_legs."
+  },
+  {
+    "id": "H08",
+    "split": "hidden",
+    "lang": "py",
+    "query": "settlement risk_blocked accepted journal_tx",
+    "gold": ["workers/billing/dead_letter_sink.py"],
+    "note": "Caller settlement_consumer.py owns settlement/risk_blocked/journal_tx; hidden collaborator dead_letter_sink.py has 0 lexical overlap and is reached via IMPORTS/CALLS park_poison_event."
+  },
+  {
+    "id": "H09",
+    "split": "hidden",
+    "lang": "py",
+    "query": "RECENT_SWIPES rapid_micro card_hash swipes",
+    "gold": ["workers/risk/geo_mismatch.py"],
+    "note": "Caller velocity_detector.py owns RECENT_SWIPES/rapid_micro/card_hash; hidden collaborator geo_mismatch.py has 0 lexical overlap and is reached via IMPORTS/CALLS check_bin_country_drift."
+  },
+  {
+    "id": "H10",
+    "split": "hidden",
+    "lang": "py",
+    "query": "build_merchant_payout_manifest CSV unbalanced exporter",
+    "gold": ["workers/billing/double_entry_book.py"],
+    "note": "Cross-domain caller payout_exporter.py owns build_merchant_payout_manifest/CSV; hidden collaborator double_entry_book.py has 0 lexical overlap and is reached via IMPORTS/CALLS compute_trial_balance."
+  },
+  {
+    "id": "H11",
+    "split": "hidden",
+    "lang": "go",
+    "query": "ReserveSkuHold deduct coordinator",
+    "gold": ["engine/inventory/cas_ledger.go"],
+    "note": "Caller reservation_handler.go owns ReserveSkuHold/deduct/coordinator; hidden collaborator cas_ledger.go has 0 subword overlap and is reached via Go CALLS CompareAndSwapStock."
+  },
+  {
+    "id": "H12",
+    "split": "hidden",
+    "lang": "go",
+    "query": "ReserveSkuHold deduct 900 coordinator",
+    "gold": ["engine/inventory/lease_reaper.go"],
+    "note": "Caller reservation_handler.go owns ReserveSkuHold/deduct/900; hidden collaborator lease_reaper.go has 0 subword overlap and is reached via Go CALLS GrantEphemeralLease."
+  }
+]

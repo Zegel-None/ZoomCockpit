@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <rect x="32" y="36" width="164" height="228" rx="14" fill="#64748b" fill-opacity="0.1" stroke="#64748b" stroke-opacity="0.35" stroke-width="1.5"/>
+  <circle cx="114" cy="136" r="54" stroke="#4a7dff" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <path d="M84 114L126 102M126 102L146 144M126 102L102 162M84 114L102 162M102 162L146 144" stroke="#22b8cf" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="84" cy="114" r="6" fill="#64748b"/>
+  <circle cx="146" cy="144" r="6" fill="#22b8cf"/>
+  <circle cx="102" cy="162" r="7" fill="#4a7dff"/>
+  <circle cx="126" cy="102" r="9" fill="#f59f00"/>
+  <rect x="56" y="216" width="116" height="8" rx="4" fill="#4a7dff" fill-opacity="0.55"/>
+  <rect x="56" y="232" width="84" height="6" rx="3" fill="#64748b" fill-opacity="0.4"/>
+
+  <path d="M206 150H230M224 144L232 150L224 156" stroke="#4a7dff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="242" y="36" width="164" height="228" rx="14" fill="#64748b" fill-opacity="0.1" stroke="#64748b" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="262" y="62" width="96" height="8" rx="4" fill="#64748b" fill-opacity="0.45"/>
+  <rect x="262" y="80" width="124" height="8" rx="4" fill="#22b8cf" fill-opacity="0.55"/>
+  <rect x="262" y="108" width="118" height="10" rx="5" fill="#4a7dff" fill-opacity="0.65"/>
+  <rect x="278" y="124" width="52" height="6" rx="3" fill="#64748b" fill-opacity="0.3"/>
+  <rect x="262" y="144" width="126" height="12" rx="6" fill="#f59f00" fill-opacity="0.85"/>
+  <rect x="278" y="162" width="58" height="6" rx="3" fill="#64748b" fill-opacity="0.3"/>
+  <rect x="262" y="182" width="110" height="10" rx="5" fill="#4a7dff" fill-opacity="0.55"/>
+  <rect x="262" y="216" width="76" height="8" rx="4" fill="#22b8cf" fill-opacity="0.65"/>
+  <rect x="262" y="232" width="104" height="6" rx="3" fill="#64748b" fill-opacity="0.4"/>
+
+  <path d="M416 150H440M434 144L442 150L434 156" stroke="#4a7dff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="452" y="36" width="156" height="228" rx="14" fill="#64748b" fill-opacity="0.1" stroke="#64748b" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="468" y="64" width="124" height="106" rx="8" fill="#f59f00" fill-opacity="0.12" stroke="#f59f00" stroke-opacity="0.6" stroke-width="1.5"/>
+  <rect x="480" y="80" width="88" height="8" rx="4" fill="#f59f00" fill-opacity="0.9"/>
+  <rect x="492" y="98" width="86" height="7" rx="3.5" fill="#4a7dff" fill-opacity="0.7"/>
+  <rect x="492" y="114" width="72" height="7" rx="3.5" fill="#22b8cf" fill-opacity="0.7"/>
+  <rect x="492" y="130" width="80" height="7" rx="3.5" fill="#4a7dff" fill-opacity="0.6"/>
+  <rect x="480" y="146" width="36" height="7" rx="3.5" fill="#f59f00" fill-opacity="0.8"/>
+  <rect x="472" y="192" width="116" height="10" rx="5" fill="#22b8cf" fill-opacity="0.55"/>
+  <rect x="472" y="216" width="92" height="8" rx="4" fill="#4a7dff" fill-opacity="0.55"/>
+  <rect x="472" y="232" width="108" height="6" rx="3" fill="#64748b" fill-opacity="0.4"/>
+</svg>

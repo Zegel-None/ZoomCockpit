@@ -1,0 +1,47 @@
+{
+  "name": "@local/dsh-zoom-cockpit",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Zero-dependency codebase knowledge graph zoom cockpit (CLI, stdio MCP, and DeepSeek Harness native plugin).",
+  "icon": "./icon.svg",
+  "bin": {
+    "zoom-cockpit": "./bin/zoom-cockpit.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./api": "./src/index.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "bin",
+    "src",
+    "skills",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node bench/nav-eval.mjs --suite polyglot",
+    "bench:skeleton": "node bench/skeleton-eval.mjs",
+    "setup": "node bin/zoom-cockpit.mjs setup"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.0"
+  }
+}

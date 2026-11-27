@@ -1,0 +1,4 @@
+- insert:
+    - id: zoom-cockpit
+      name: '@local/dsh-zoom-cockpit'
+      config: {}

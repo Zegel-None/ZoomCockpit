@@ -1,0 +1,9 @@
+node_modules/
+.cockpit/
+.donegate/
+coverage/
+reports/
+*.tgz
+*.log
+.DS_Store
+Thumbs.db

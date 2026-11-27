@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ZoomCockpit 聚焦驾驶舱",
+    "description": "为会话注入四把只读代码图谱按需变焦工具（cockpit_brief、cockpit_locate、cockpit_zoom、cockpit_impact）与 zoom-cockpit 寻路技能。基于本机 codebase-memory-mcp 持久化 SQLite 语法与调用图谱，对任意 JS/TS、Python、Go、Rust 仓库提供入度阻尼个性化 PageRank 任务定位、高压缩比文件骨架与多跳影响面反查，查询全程本地离线零外网请求；关闭插件后工具与技能即时卸载。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

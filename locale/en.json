@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Zoom cockpit",
+    "description": "Adds four read-only codebase graph navigation tools (cockpit_brief, cockpit_locate, cockpit_zoom, cockpit_impact) and the zoom-cockpit skill to Agent sessions. Uses your local codebase-memory-mcp SQLite AST and call graph for Personalized PageRank file discovery, Agentless-style file skeletons, and multi-hop impact analysis across JS/TS, Python, Go, and Rust repositories without external network calls. Turning the plugin off unregisters its tools and skill immediately.",
+    "detail": "docs/DETAIL.md"
+  }
+}

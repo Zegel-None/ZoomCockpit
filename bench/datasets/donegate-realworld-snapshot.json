@@ -1,0 +1,149 @@
+{
+  "suite": "repo",
+  "corpusFiles": 238,
+  "k": 10,
+  "splits": [
+    "git",
+    "hidden",
+    "all"
+  ],
+  "counts": {
+    "git": 131,
+    "hidden": 17,
+    "all": 148
+  },
+  "hiddenOverlapAudit": {
+    "total": 17,
+    "strictZeroOverlap": 16
+  },
+  "results": {
+    "grep-raw": {
+      "git": {
+        "count": 131,
+        "recallAt1": 0.3817,
+        "recallAt3": 0.5954,
+        "recallAt5": 0.6641,
+        "recallAt10": 0.7023,
+        "mrr": 0.4937,
+        "avgTokens": 1738,
+        "avgMs": 31.21
+      },
+      "hidden": {
+        "count": 17,
+        "recallAt1": 0,
+        "recallAt3": 0,
+        "recallAt5": 0,
+        "recallAt10": 0.0588,
+        "mrr": 0.0098,
+        "avgTokens": 79.1,
+        "avgMs": 8.27
+      },
+      "all": {
+        "count": 148,
+        "recallAt1": 0.3378,
+        "recallAt3": 0.527,
+        "recallAt5": 0.5878,
+        "recallAt10": 0.6284,
+        "mrr": 0.4381,
+        "avgTokens": 1547.4,
+        "avgMs": 28.46
+      }
+    },
+    "grep-bm25": {
+      "git": {
+        "count": 131,
+        "recallAt1": 0.5038,
+        "recallAt3": 0.7023,
+        "recallAt5": 0.7863,
+        "recallAt10": 0.8397,
+        "mrr": 0.6198,
+        "avgTokens": 1755,
+        "avgMs": 28.51
+      },
+      "hidden": {
+        "count": 17,
+        "recallAt1": 0.0588,
+        "recallAt3": 0.1765,
+        "recallAt5": 0.2941,
+        "recallAt10": 0.4118,
+        "mrr": 0.1408,
+        "avgTokens": 1713.6,
+        "avgMs": 34.67
+      },
+      "all": {
+        "count": 148,
+        "recallAt1": 0.4527,
+        "recallAt3": 0.6419,
+        "recallAt5": 0.7297,
+        "recallAt10": 0.7905,
+        "mrr": 0.5648,
+        "avgTokens": 1750.3,
+        "avgMs": 31.5
+      }
+    },
+    "cbm-fts": {
+      "git": {
+        "count": 131,
+        "recallAt1": 0.4656,
+        "recallAt3": 0.6183,
+        "recallAt5": 0.6412,
+        "recallAt10": 0.687,
+        "mrr": 0.5438,
+        "avgTokens": 657.5,
+        "avgMs": 11.54
+      },
+      "hidden": {
+        "count": 17,
+        "recallAt1": 0,
+        "recallAt3": 0.0588,
+        "recallAt5": 0.0588,
+        "recallAt10": 0.0588,
+        "mrr": 0.0294,
+        "avgTokens": 14.4,
+        "avgMs": 8.2
+      },
+      "all": {
+        "count": 148,
+        "recallAt1": 0.4122,
+        "recallAt3": 0.5541,
+        "recallAt5": 0.5743,
+        "recallAt10": 0.6149,
+        "mrr": 0.4847,
+        "avgTokens": 583.6,
+        "avgMs": 11.02
+      }
+    },
+    "zoom-locate": {
+      "git": {
+        "count": 131,
+        "recallAt1": 0.5496,
+        "recallAt3": 0.7328,
+        "recallAt5": 0.7863,
+        "recallAt10": 0.8397,
+        "mrr": 0.6544,
+        "avgTokens": 989.5,
+        "avgMs": 124.38
+      },
+      "hidden": {
+        "count": 17,
+        "recallAt1": 0.2353,
+        "recallAt3": 0.4706,
+        "recallAt5": 0.5882,
+        "recallAt10": 0.7647,
+        "mrr": 0.3992,
+        "avgTokens": 983.7,
+        "avgMs": 109.9
+      },
+      "all": {
+        "count": 148,
+        "recallAt1": 0.5135,
+        "recallAt3": 0.7027,
+        "recallAt5": 0.7635,
+        "recallAt10": 0.8311,
+        "mrr": 0.6251,
+        "avgTokens": 988.9,
+        "avgMs": 122.04
+      }
+    }
+  }
+}

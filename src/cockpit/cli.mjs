@@ -1,0 +1,114 @@
+// ZoomCockpit 独立命令行与 stdio MCP 入口调度器（<= 160 行）
+import { resolve } from 'node:path';
+import { cmdImpact } from '../core/index.mjs';
+import { createGenericCockpitAdapter } from './adapter-protocol.mjs';
+import { cmdBrief, cmdZoom } from './cockpit-commands.mjs';
+import { cmdLocate } from './cockpit-locate.mjs';
+import { startCockpitMcp } from './cockpit-mcp.mjs';
+import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
+
+const BOOL_FLAGS = new Set(['json', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check']);
+
+export const STANDALONE_HELP = [
+  'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + DSH 原生插件）',
+  '',
+  '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
+  '  brief [--budget <tok>] [--json] [--out <file>]          生成仓库 Zoom-0 顶层模块组与承重枢纽地图',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--json]  按任务语义执行 CBM 入度阻尼 PPR 文件排序',
+  '  zoom <组编号|文件[:起-止]|符号|rules|tests|gaps|all> [--skeleton] [--source] [--budget <tok>]',
+  '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json]  分析多跳调用链与关联单测命令',
+  '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',
+  '  mcp [--root <仓库路径>]                                  启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
+].join('\n');
+
+export function parseStandaloneArgs(argv) {
+  const flags = {};
+  const pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') {
+      pos.push(...argv.slice(i + 1));
+      break;
+    }
+    if (a === '-h') {
+      flags.help = true;
+    } else if (a.startsWith('--')) {
+      const k = a.slice(2);
+      if (BOOL_FLAGS.has(k) || argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
+        flags[k] = true;
+      } else {
+        flags[k] = argv[++i];
+      }
+    } else {
+      pos.push(a);
+    }
+  }
+  return { flags, pos };
+}
+
+function buildStandaloneAdapter(adapterOpt) {
+  if (adapterOpt && typeof adapterOpt === 'object') return adapterOpt;
+  const cliPrefix = process.env.COCKPIT_CLI_PREFIX || 'zoom-cockpit';
+  return createGenericCockpitAdapter({ cliPrefix });
+}
+
+export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraOpts = {}) {
+  const { flags, pos } = parseStandaloneArgs(argv);
+  if (flags.help && pos[0] !== 'mcp') return { exitCode: 0, stdout: STANDALONE_HELP };
+  if (pos.length === 0) return { exitCode: 3, stderr: STANDALONE_HELP };
+  const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
+  const adapter = buildStandaloneAdapter(extraOpts.adapter);
+  const cmd = pos[0];
+  if (cmd === 'brief') return cmdBrief(root, { adapter, json: Boolean(flags.json), out: flags.out, budget: flags.budget });
+  if (cmd === 'locate') return cmdLocate(root, { adapter, query: pos.slice(1).join(' '), budget: flags.budget, k: flags.k, json: Boolean(flags.json) });
+  if (cmd === 'zoom') {
+    return cmdZoom(root, {
+      adapter, targets: pos.slice(1), stubs: Boolean(flags.stubs), decisions: Boolean(flags.decisions),
+      full: Boolean(flags.full), skeleton: Boolean(flags.skeleton), source: Boolean(flags.source),
+      trace: Boolean(flags.trace), json: Boolean(flags.json), budget: flags.budget
+    });
+  }
+  if (cmd === 'impact') {
+    return cmdImpact(root, {
+      targets: pos.slice(1), json: Boolean(flags.json), budget: flags.budget,
+      adapterId: adapter.id, cliPrefix: adapter.cliPrefix
+    });
+  }
+  if (cmd === 'setup' && flags.check) {
+    const st = checkCbmStatus(root);
+    return {
+      exitCode: st.installed ? 0 : 1,
+      stdout: flags.json ? JSON.stringify(st, null, 2) : (st.installed ? `已就绪：${st.binaryPath}` : `未检测到 codebase-memory-mcp（${st.hint}）`)
+    };
+  }
+  if (cmd === 'mcp') {
+    if (flags.help) return { exitCode: 0, stdout: `用法：${adapter.cliPrefix} mcp [--root <仓库路径>]` };
+    return { exitCode: 3, stderr: 'mcp 需以独立子进程驻留运行：zoom-cockpit mcp [--root <dir>]' };
+  }
+  return { exitCode: 3, stderr: `未知命令：${cmd}\n\n${STANDALONE_HELP}` };
+}
+
+export async function runCliMain(argv = process.argv.slice(2)) {
+  const { flags, pos } = parseStandaloneArgs(argv);
+  const root = resolve(typeof flags.root === 'string' ? flags.root : process.cwd());
+  if (pos[0] === 'setup' && !flags.help) {
+    const res = await runSetupCbm({ projectRoot: root, checkOnly: Boolean(flags.check), targetDir: typeof flags.dir === 'string' ? flags.dir : null, json: Boolean(flags.json) });
+    if (res.stdout) process.stdout.write(`${res.stdout}\n`);
+    if (res.stderr) process.stderr.write(`${res.stderr}\n`);
+    return res.exitCode ?? 0;
+  }
+  if (pos[0] === 'mcp' && !flags.help) {
+    const adapter = buildStandaloneAdapter();
+    return startCockpitMcp({
+      root,
+      serverName: adapter.mcpServerName,
+      toolPrefix: adapter.mcpToolPrefix,
+      brandName: adapter.brandName,
+      dispatchCommand: (subArgv, r) => dispatchCockpitCommand(subArgv, r, { adapter })
+    });
+  }
+  const res = dispatchCockpitCommand(argv, process.cwd());
+  if (res.stdout) process.stdout.write(`${res.stdout}\n`);
+  if (res.stderr) process.stderr.write(`${res.stderr}\n`);
+  return res.exitCode ?? 0;
+}
