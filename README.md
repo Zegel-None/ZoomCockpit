@@ -2,7 +2,7 @@
 
 [English](./README.en.md) | **简体中文** | [评测方法论与四基线对照](./bench/METHODOLOGY.md)
 
-**ZoomCockpit** 是一个**零 npm 运行时依赖**的通用代码仓库按需变焦导航引擎，支持 **CLI 命令行**、**标准 stdio MCP 服务**（Claude Code / Cursor / Codex / Windsurf / Antigravity）与 **DeepSeek Harness (DSH) 原生宿主插件**三种接入形态。
+**ZoomCockpit** 是一个**零 npm 运行时依赖**的通用代码仓库按需变焦导航引擎，支持 **CLI 命令行**、**标准 stdio MCP 服务**（Claude Code / Cursor / Codex / Windsurf / Antigravity）、**Antigravity 原生插件**与 **DeepSeek Harness (DSH) 原生宿主插件**四种接入形态。
 
 它专门解决 AI 编程代理在大型/陌生多语言仓库中的两个核心痛点：
 1. **盲跑 `grep` 找不到零词汇重叠的跨文件隐藏依赖**（入口文件有查询词，真正要改的下游协作者完全叫另一个名字）；
@@ -49,7 +49,7 @@ ZoomCockpit 以 MIT 开源语法图谱二进制 [`codebase-memory-mcp`](https://
 
 ---
 
-## 快速开始（三选一）
+## 快速开始（四选一）
 
 ### 前置准备（Node.js $\ge 22.5.0$，内置 `node:sqlite`）
 
@@ -61,7 +61,24 @@ cd ZoomCockpit
 node bin/zoom-cockpit.mjs setup
 ```
 
-### 方式一：DeepSeek Harness (DSH) 原生插件一键接入（推荐 DSH 用户）
+### 方式一：Google Antigravity 原生插件一键安装（推荐 Antigravity 用户）
+
+`ZoomCockpit` 仓库根目录内置标准 Antigravity Plugin 清单（`plugin.json` + `mcp_config.json` + `rules/AGENTS.md` + `skills/zoom-cockpit/SKILL.md`），可通过一条命令安装到 `~/.gemini/config/plugins/zoom-cockpit/`：
+
+```bash
+# 安装 Antigravity 原生插件（自动启用 --require-root 多工作区安全模式与持久化图谱缓存）
+node bin/zoom-cockpit.mjs setup --antigravity
+
+# 检查插件就绪状态 / 卸载
+node bin/zoom-cockpit.mjs setup --antigravity --check
+node bin/zoom-cockpit.mjs setup --antigravity --uninstall
+```
+
+启用后 Antigravity 将自动装载：
+- **多工作区安全 stdio MCP（`zoom-cockpit_cockpit`）**：暴露 `brief`、`locate`、`zoom`、`impact`，开启 `--require-root` 强制每次调用显式传入目标工作区绝对路径，避免全局常驻进程扫错目录；
+- **随包 `zoom-cockpit` 渐进披露 Skill 与 `rules/AGENTS.md`**：自动规范三步按需变焦路由，并在 Customizations 插件页一键启停。
+
+### 方式二：DeepSeek Harness (DSH) 原生插件一键接入（推荐 DSH 用户）
 
 `ZoomCockpit` 仓库根目录本身即标准 **DSH Host Plugin Bundle**（`@local/dsh-zoom-cockpit`），无需任何编译步骤：
 
@@ -73,7 +90,7 @@ node bin/zoom-cockpit.mjs setup
    - **4 把并发安全只读工具**：`cockpit_brief`、`cockpit_locate`、`cockpit_zoom`、`cockpit_impact`（自动跟随当前会话工作区目录，亦可通过 `root` 参数跨仓检索）；
    - **随包 `zoom-cockpit` 寻路技能**：自动注入三级按需变焦最佳实践。
 
-### 方式二：标准 stdio MCP 服务（Claude Code / Cursor / Windsurf / Antigravity）
+### 方式三：标准 stdio MCP 服务（Claude Code / Cursor / Windsurf）
 
 在客户端的 `mcpServers` 配置中加入：
 
@@ -87,9 +104,9 @@ node bin/zoom-cockpit.mjs setup
   }
 }
 ```
-> MCP 服务同时兼容 `NDJSON` 与 `Content-Length` 双帧协议；每个工具（`brief`、`locate`、`zoom`、`impact`）均支持可选 `root` 参数切换目标仓库。你也可以将 `skills/zoom-cockpit` 复制或软链接至 `~/.agents/skills/zoom-cockpit`。
+> MCP 服务同时兼容 `NDJSON` 与 `Content-Length` 双帧协议；每个工具（`brief`、`locate`、`zoom`、`impact`）均支持 `root` 参数切换目标仓库。若以全局常驻方式服务多工作区，建议在 `args` 末尾追加 `--require-root` 强制显式传参。你也可以将 `skills/zoom-cockpit` 复制或软链接至 `~/.agents/skills/zoom-cockpit`。
 
-### 方式三：任意仓库 CLI 直接调用
+### 方式四：任意仓库 CLI 直接调用
 
 ```bash
 # 0. 查看目标仓库全局地图与承重接口

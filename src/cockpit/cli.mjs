@@ -7,10 +7,10 @@ import { cmdLocate } from './cockpit-locate.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check']);
+const BOOL_FLAGS = new Set(['json', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root']);
 
 export const STANDALONE_HELP = [
-  'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + DSH 原生插件）',
+  'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
   '  brief [--budget <tok>] [--json] [--out <file>]          生成仓库 Zoom-0 顶层模块组与承重枢纽地图',
@@ -18,7 +18,7 @@ export const STANDALONE_HELP = [
   '  zoom <组编号|文件[:起-止]|符号|rules|tests|gaps|all> [--skeleton] [--source] [--budget <tok>]',
   '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json]  分析多跳调用链与关联单测命令',
   '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',
-  '  mcp [--root <仓库路径>]                                  启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
+  '  mcp [--root <仓库路径>] [--require-root]                 启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
 ].join('\n');
 
 export function parseStandaloneArgs(argv) {
@@ -82,8 +82,8 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
     };
   }
   if (cmd === 'mcp') {
-    if (flags.help) return { exitCode: 0, stdout: `用法：${adapter.cliPrefix} mcp [--root <仓库路径>]` };
-    return { exitCode: 3, stderr: 'mcp 需以独立子进程驻留运行：zoom-cockpit mcp [--root <dir>]' };
+    if (flags.help) return { exitCode: 0, stdout: `用法：${adapter.cliPrefix} mcp [--root <仓库路径>] [--require-root]` };
+    return { exitCode: 3, stderr: 'mcp 需以独立子进程驻留运行：zoom-cockpit mcp [--root <dir>] [--require-root]' };
   }
   return { exitCode: 3, stderr: `未知命令：${cmd}\n\n${STANDALONE_HELP}` };
 }
@@ -104,6 +104,7 @@ export async function runCliMain(argv = process.argv.slice(2)) {
       serverName: adapter.mcpServerName,
       toolPrefix: adapter.mcpToolPrefix,
       brandName: adapter.brandName,
+      requireRoot: Boolean(flags['require-root']),
       dispatchCommand: (subArgv, r) => dispatchCockpitCommand(subArgv, r, { adapter })
     });
   }

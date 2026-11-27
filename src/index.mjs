@@ -10,3 +10,4 @@ export * from './cockpit/cockpit-commands.mjs';
 export * from './cockpit/cockpit-mcp.mjs';
 export * from './cockpit/cli.mjs';
 export * from './setup-cbm.mjs';
+export * from './antigravity-plugin.mjs';

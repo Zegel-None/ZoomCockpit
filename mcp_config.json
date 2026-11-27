@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "cockpit": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bin/zoom-cockpit.mjs",
+        "mcp",
+        "--require-root"
+      ]
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "zoom-cockpit",
+  "displayName": "ZoomCockpit",
+  "version": "1.1.0",
+  "description": "Zero-dependency codebase knowledge graph navigation engine with progressive 3-step zoom (locate, skeleton zoom, multi-hop impact radar, bounded source slice).",
+  "logo": "icon.svg",
+  "author": {
+    "name": "Zegel-None",
+    "url": "https://github.com/Zegel-None"
+  },
+  "homepage": "https://github.com/Zegel-None/ZoomCockpit",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zegel-None/ZoomCockpit"
+  },
+  "suggestedPrompts": [
+    "Generate a Zoom-0 repository map and load-bearing hubs for this workspace",
+    "Locate modules responsible for a feature and inspect their compressed skeletons",
+    "Analyze cross-file impact and regression test commands before editing a module"
+  ]
+}

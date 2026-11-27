@@ -5,15 +5,23 @@ import { isAbsolute, resolve } from 'node:path';
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const posIntProp = (description) => ({ type: 'integer', minimum: 1, description });
 const rootProp = { type: 'string', minLength: 1, description: '可选目标代码仓库根目录（相对或绝对路径，默认当前工作目录）' };
+const requiredRootProp = { type: 'string', minLength: 1, description: '目标代码仓库根目录绝对路径（必填，多工作区安全模式）' };
 
-export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit') {
+export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts = {}) {
   const p = String(toolPrefix ?? '');
+  const requireRoot = Boolean(opts?.requireRoot);
+  const rootField = requireRoot ? requiredRootProp : rootProp;
   const locateName = `${p}locate`;
   return [
     {
       name: `${p}brief`,
       description: `生成 ${brandName} Zoom-0 全局根视口（目录模块组、跨模块承重接口与图谱统计）。`,
-      inputSchema: { type: 'object', properties: { budget: posIntProp('可选 token 预算上限（正整数）'), root: rootProp }, additionalProperties: false }
+      inputSchema: {
+        type: 'object',
+        properties: { budget: posIntProp('可选 token 预算上限（正整数）'), root: rootField },
+        ...(requireRoot ? { required: ['root'] } : {}),
+        additionalProperties: false
+      }
     },
     {
       name: locateName,
@@ -24,9 +32,9 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit') {
           query: { type: 'string', minLength: 1, description: '任务描述或关键词' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
           k: posIntProp('可选返回候选数量上限（正整数）'),
-          root: rootProp
+          root: rootField
         },
-        required: ['query'],
+        required: requireRoot ? ['query', 'root'] : ['query'],
         additionalProperties: false
       }
     },
@@ -40,9 +48,9 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit') {
           skeleton: { type: 'boolean', description: '仅输出文件骨架摘要' },
           source: { type: 'boolean', description: '直读源码切片（优先级高于 skeleton）' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
-          root: rootProp
+          root: rootField
         },
-        required: ['targets'],
+        required: requireRoot ? ['targets', 'root'] : ['targets'],
         additionalProperties: false
       }
     },
@@ -54,9 +62,9 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit') {
         properties: {
           targets: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '改动文件路径或锚点列表' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
-          root: rootProp
+          root: rootField
         },
-        required: ['targets'],
+        required: requireRoot ? ['targets', 'root'] : ['targets'],
         additionalProperties: false
       }
     }
@@ -142,8 +150,13 @@ function validatePosInt(val, name) {
   return { ok: true, value: val };
 }
 
-function resolveCallRoot(args, baseRoot) {
-  if (args.root === undefined) return { ok: true, root: baseRoot };
+function resolveCallRoot(args, baseRoot, requireRoot = false) {
+  if (args.root === undefined) {
+    if (requireRoot) {
+      return { toolError: '参数错误：当前 MCP 服务启用了 --require-root（多工作区安全模式），调用时必须显式传入目标代码仓库路径 root。' };
+    }
+    return { ok: true, root: baseRoot };
+  }
   if (typeof args.root !== 'string' || args.root.trim() === '') return { rpcError: 'root must be a non-empty string' };
   const target = isAbsolute(args.root) ? resolve(args.root) : resolve(baseRoot, args.root);
   if (!existsSync(target)) return { toolError: `参数错误：目标目录不存在：${target}` };
@@ -213,12 +226,12 @@ function resolveBaseToolCmd(rawName, toolPrefix) {
   return ['brief', 'locate', 'zoom', 'impact'].includes(stripped) ? stripped : null;
 }
 
-function handleToolCall(params, baseRoot, dispatchCommand, toolPrefix) {
+function handleToolCall(params, baseRoot, dispatchCommand, cfg) {
   if (!isPlainObject(params) || typeof params.name !== 'string') return { rpcError: 'Invalid tools/call params' };
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!isPlainObject(args)) return { rpcError: 'arguments must be an object' };
   const { name } = params;
-  const baseCmd = resolveBaseToolCmd(name, toolPrefix);
+  const baseCmd = resolveBaseToolCmd(name, cfg.toolPrefix);
   const built = (baseCmd === 'brief' || baseCmd === 'locate')
     ? buildLocateOrBriefArgv(baseCmd, name, args)
     : (baseCmd === 'zoom' || baseCmd === 'impact')
@@ -226,7 +239,7 @@ function handleToolCall(params, baseRoot, dispatchCommand, toolPrefix) {
       : { rpcError: `Unknown tool: ${name}` };
   if (built.rpcError) return { rpcError: built.rpcError };
   if (built.toolError) return { result: { isError: true, content: [{ type: 'text', text: built.toolError }] } };
-  const rootCheck = resolveCallRoot(args, baseRoot);
+  const rootCheck = resolveCallRoot(args, baseRoot, cfg.requireRoot);
   if (rootCheck.rpcError) return { rpcError: rootCheck.rpcError };
   if (rootCheck.toolError) return { result: { isError: true, content: [{ type: 'text', text: rootCheck.toolError }] } };
   try {
@@ -239,7 +252,7 @@ function handleToolCall(params, baseRoot, dispatchCommand, toolPrefix) {
 function buildInitializeResult(params, serverName) {
   const reqVer = isPlainObject(params) ? params.protocolVersion : undefined;
   const protocolVersion = SUPPORTED_VERSIONS.includes(reqVer) ? reqVer : '2024-11-05';
-  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '1.0.0' } };
+  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '1.1.0' } };
 }
 
 function dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg) {
@@ -252,7 +265,7 @@ function dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg) {
   if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
   if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: cfg.tools } };
   if (method === 'tools/call') {
-    const out = handleToolCall(params, resolvedRoot, dispatchCommand, cfg.toolPrefix);
+    const out = handleToolCall(params, resolvedRoot, dispatchCommand, cfg);
     return out.rpcError ? jsonRpcError(id, -32602, out.rpcError) : { jsonrpc: '2.0', id, result: out.result };
   }
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
@@ -263,11 +276,12 @@ export function createMcpDispatcher({
   dispatchCommand,
   serverName = 'zoom-cockpit',
   toolPrefix = '',
-  brandName = 'ZoomCockpit'
+  brandName = 'ZoomCockpit',
+  requireRoot = false
 } = {}) {
   if (typeof dispatchCommand !== 'function') throw new TypeError('startCockpitMcp requires dispatchCommand function');
   const resolvedRoot = resolve(root);
-  const cfg = { serverName, toolPrefix, tools: buildMcpTools(toolPrefix, brandName) };
+  const cfg = { serverName, toolPrefix, requireRoot: Boolean(requireRoot), tools: buildMcpTools(toolPrefix, brandName, { requireRoot }) };
   return (msg) => dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg);
 }
 
@@ -306,11 +320,12 @@ export function startCockpitMcp({
   serverName = 'zoom-cockpit',
   toolPrefix = '',
   brandName = 'ZoomCockpit',
+  requireRoot = false,
   stdin = process.stdin,
   stdout = process.stdout,
   stderr = process.stderr
 } = {}) {
-  const dispatchRpc = createMcpDispatcher({ root, dispatchCommand, serverName, toolPrefix, brandName });
+  const dispatchRpc = createMcpDispatcher({ root, dispatchCommand, serverName, toolPrefix, brandName, requireRoot });
   const resolvedRoot = resolve(root);
   if (!existsSync(resolvedRoot)) throw new Error(`项目根目录不存在：${resolvedRoot}`);
   const state = { rxBuf: Buffer.alloc(0), replyMode: 'ndjson', pipeClosed: false, stdout, stderr, dispatchRpc };
