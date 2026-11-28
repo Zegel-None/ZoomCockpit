@@ -7,15 +7,16 @@ import { cmdLocate } from './cockpit-locate.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root']);
+const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root']);
 
 export const STANDALONE_HELP = [
   'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
   '  brief [--budget <tok>] [--json] [--out <file>]          生成仓库 Zoom-0 顶层模块组与承重枢纽地图',
-  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--json]  按任务语义执行 CBM 入度阻尼 PPR 文件排序',
-  '  zoom <组编号|文件[:起-止]|符号|rules|tests|gaps|all> [--skeleton] [--source] [--budget <tok>]',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--json|--compact [--anchor <file>]]  按任务语义定位或查找已知文件的依赖',
+  '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
+  '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
   '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json]  分析多跳调用链与关联单测命令',
   '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',
   '  mcp [--root <仓库路径>] [--require-root]                 启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
@@ -60,12 +61,14 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
   const adapter = buildStandaloneAdapter(extraOpts.adapter);
   const cmd = pos[0];
   if (cmd === 'brief') return cmdBrief(root, { adapter, json: Boolean(flags.json), out: flags.out, budget: flags.budget });
-  if (cmd === 'locate') return cmdLocate(root, { adapter, query: pos.slice(1).join(' '), budget: flags.budget, k: flags.k, json: Boolean(flags.json) });
+  if (cmd === 'locate') return cmdLocate(root, { adapter, query: pos.slice(1).join(' '), budget: flags.budget, k: flags.k, json: Boolean(flags.json), compact: Boolean(flags.compact), anchor: flags.anchor });
   if (cmd === 'zoom') {
     return cmdZoom(root, {
       adapter, targets: pos.slice(1), stubs: Boolean(flags.stubs), decisions: Boolean(flags.decisions),
       full: Boolean(flags.full), skeleton: Boolean(flags.skeleton), source: Boolean(flags.source),
-      trace: Boolean(flags.trace), json: Boolean(flags.json), budget: flags.budget
+      trace: Boolean(flags.trace), json: Boolean(flags.json), compact: Boolean(flags.compact),
+      expectedSha256: flags['expect-sha256'], evidence: flags.evidence, priorEvidenceId: flags['prior-evidence-id'],
+      symbol: flags.symbol, recoverSymbol: flags['recover-symbol'], relocateIdentical: flags['relocate-identical'], budget: flags.budget
     });
   }
   if (cmd === 'impact') {

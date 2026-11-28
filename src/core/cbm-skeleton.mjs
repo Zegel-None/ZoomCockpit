@@ -51,6 +51,11 @@ function skQueryCbmNodes(rootAbs, norm, handle) {
   };
 }
 
+export function queryIndexedFileSymbols(projectRoot, file, options) {
+  const handle = openCbmGraphHandle(projectRoot, options);
+  return skQueryCbmNodes(projectRoot, file, handle)?.rawSyms ?? null;
+}
+
 function skLoadSymbols(rootAbs, norm, handle, customSymbols) {
   let truthRoot = rootAbs;
   let rawSyms = null;

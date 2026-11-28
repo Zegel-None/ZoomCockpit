@@ -12,7 +12,7 @@ whenToUse: >-
 
 # ZoomCockpit — Three-Step Codebase Graph Navigation
 
-Use ZoomCockpit to navigate repositories progressively instead of dumping full files or running blind repository-wide `grep` loops.
+Start from the information you already have. Read a known line range directly. Search exact literals with `rg`. Use `locate` to find an unknown implementation or its cross-file collaborators. Use `brief` when the task needs a repository-wide map.
 
 ## Tool Surface Mapping
 
@@ -31,7 +31,8 @@ Depending on the active environment, invoke the corresponding surface:
 1. **Step 1 — Task-Semantic Graph Discovery (`locate`)**
    - Start with `cockpit_locate({ query: "<feature, symptom, or module responsibility>", budget: 4000 })`.
    - `locate` combines BM25/header/path seed scoring with in-degree damped Personalized PageRank (`alpha=0.65`) over `IMPORTS`, `CALLS`, `USAGE`, and git co-change edges, surfacing upstream/downstream collaborators even when they share zero lexical words with your query.
-   - If you are entering an unfamiliar repository for the first time, call `cockpit_brief({})` once to view top-level directory groups, language breakdown, and Kneedle load-bearing hub signatures.
+   - Add `compact: true` if you only need ranked candidates and match reasons. Open a skeleton when you need symbol coordinates.
+   - If the task depends on a repository-wide map, call `cockpit_brief` to view top-level groups and their hubs.
 
 2. **Step 2 — High-Compression Structure & Call Chain (`zoom` with `skeleton: true`)**
    - Pass the top candidate file(s) or symbol name(s) into `cockpit_zoom({ targets: ["path/to/file.ts"], skeleton: true })` (or omit `skeleton` to inspect full 2-hop inbound/outbound `CALLS` edges with trust markers).
@@ -41,6 +42,7 @@ Depending on the active environment, invoke the corresponding surface:
 3. **Step 3 — Impact Check & Bounded Source Slice (`impact` + `zoom` with `source: true`)**
    - Before changing an exported signature, route, or shared module, run `cockpit_impact({ targets: ["path/to/file.ts"] })` to list direct tests, 1-hop transitive tests, <=3-hop reverse-import tests, and suggested `vitest` / `pytest` / `go test` / `cargo test` commands.
    - Read only the exact line span you need to edit via `cockpit_zoom({ targets: ["path/to/file.ts:40-95"], source: true })` (or your native `read` tool with those line bounds).
+   - With `source: true` and exact line ranges, `compact: true` returns JSON source plus a file fingerprint. Pass `expectedSha256` on a follow-up read of one target if it relies on that file version. If the response reports `stale_source`, locate the updated range before using it.
 
 ## When Plain `grep` Is Better
 

@@ -1,12 +1,19 @@
 // 多语言 CLI 与双帧 stdio MCP 端到端协议测试
 import { PassThrough } from 'node:stream';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, describe, expect, it } from 'vitest';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   closeAllCbmHandles,
+  createMcpDispatcher,
   dispatchCockpitCommand,
   encodeMcpMessage,
+  estimateTokens,
+  openCbmGraphHandle,
   resolveCbmBinary,
   startCockpitMcp
 } from '../src/index.mjs';
@@ -23,6 +30,254 @@ afterAll(() => {
 });
 
 describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
+  it('returns ranked compact candidates and bounded live source over MCP', () => {
+    const argumentsRoot = POLYGLOT_ROOT;
+    const dispatch = createMcpDispatcher({ dispatchCommand: dispatchCockpitCommand, requireRoot: true });
+    const call = (name, args) => dispatch({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: { root: argumentsRoot, compact: true, ...args } }
+    }).result;
+    const query = 'handleGatewayRequest 429 retryAfterMs rate limit route';
+    const ranked = call('locate', { query, k: 5, budget: 240 });
+    const rankedText = ranked.content[0].text;
+    const payload = JSON.parse(rankedText);
+    expect(payload.status).toBe('ok');
+    expect(payload.results.length).toBeGreaterThan(0);
+    expect(estimateTokens(rankedText)).toBeLessThanOrEqual(240);
+    expect(payload.results[0].file).toBe('services/gateway/http-router.ts');
+    expect(payload.results[0].terms?.length || payload.results[0].via).toBeTruthy();
+    const source = call('zoom', { targets: [`${payload.results[0].file}:1-3`], source: true, budget: 180 });
+    const slice = JSON.parse(source.content[0].text).results[0];
+    expect(slice).toMatchObject({ file: payload.results[0].file, startLine: 1, endLine: 3 });
+    expect(slice.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(slice.source.split('\n')).toHaveLength(3);
+    expect(estimateTokens(source.content[0].text)).toBeLessThanOrEqual(180);
+    const same = call('zoom', { targets: [`${slice.file}:3-3`], source: true, expectedSha256: slice.sha256 });
+    expect(JSON.parse(same.content[0].text).results[0]).toMatchObject({ startLine: 3, endLine: 3, sha256: slice.sha256 });
+    const changed = call('zoom', { targets: [`${slice.file}:3-3`], source: true, expectedSha256: '0'.repeat(64) });
+    expect(changed.isError).toBe(true);
+    expect(JSON.parse(changed.content[0].text).results[0]).toEqual({
+      target: `${slice.file}:3-3`, status: 'stale_source', sha256: slice.sha256
+    });
+
+    const outline = call('zoom', { targets: [slice.file], skeleton: true, symbol: 'handleGatewayRequest', budget: 180 });
+    const coordinates = JSON.parse(outline.content[0].text);
+    expect(coordinates).toMatchObject({ status: 'ok', file: slice.file, sha256: slice.sha256, origin: 'index' });
+    expect(coordinates.results).toEqual([
+      { name: 'handleGatewayRequest', label: 'Function', startLine: 14, endLine: 28 }
+    ]);
+    const verified = call('zoom', {
+      targets: [`${slice.file}:14-14`], source: true, expectedSha256: coordinates.sha256
+    });
+    expect(JSON.parse(verified.content[0].text).results[0].source).toContain('handleGatewayRequest');
+
+    const target = `${slice.file}:14-28`;
+    const initial = call('zoom', { targets: [target], source: true, evidence: true });
+    const stored = JSON.parse(initial.content[0].text).results[0];
+    expect(stored.evidenceId).toMatch(/^z2\.[A-Za-z0-9_-]{64}$/);
+    expect(stored.source).toContain('handleGatewayRequest');
+    const unchanged = call('zoom', { targets: [target], source: true, priorEvidenceId: stored.evidenceId });
+    expect(unchanged.isError).toBeFalsy();
+    expect(JSON.parse(unchanged.content[0].text).results).toEqual([
+      { file: slice.file, startLine: 14, endLine: 28, status: 'unchanged' }
+    ]);
+    const differentRange = call('zoom', {
+      targets: [`${slice.file}:14-25`], source: true, priorEvidenceId: stored.evidenceId
+    });
+    expect(differentRange.isError).toBe(true);
+    expect(JSON.parse(differentRange.content[0].text).results).toEqual([
+      { file: slice.file, startLine: 14, endLine: 25, status: 'stale_evidence', fallback: 'relocate' }
+    ]);
+    const insufficient = call('zoom', { targets: [target], source: true, evidence: true, budget: 35 });
+    expect(JSON.parse(insufficient.content[0].text)).toEqual({ status: 'budget_exceeded' });
+  });
+
+  it('limits anchored retrieval to outgoing graph dependencies', () => {
+    const dispatch = createMcpDispatcher({ dispatchCommand: dispatchCockpitCommand, requireRoot: true });
+    const anchor = 'services/checkout/order-orchestrator.ts';
+    const result = dispatch({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'locate', arguments: { root: POLYGLOT_ROOT, compact: true, query: 'replay fence', anchor } }
+    }).result;
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.status).toBe('ok');
+    expect(payload.results[0]).toMatchObject({
+      file: 'services/checkout/replay-fence.ts', via: { from: anchor, type: 'IMPORTS' }
+    });
+    expect(payload.results.map(({ file }) => file).sort()).toEqual([
+      'services/checkout/outbox-relay.ts', 'services/checkout/pricing-rules.ts', 'services/checkout/replay-fence.ts'
+    ]);
+  });
+
+  it('reports empty retrieval, insufficient budget and stale ranges explicitly', () => {
+    const query = 'handleGatewayRequest 429 retryAfterMs rate limit route';
+    const tiny = dispatchCockpitCommand(['locate', query, '--budget', '30', '--compact'], POLYGLOT_ROOT);
+    expect(JSON.parse(tiny.stdout).status).toBe('budget_exceeded');
+    const empty = dispatchCockpitCommand(['locate', 'qzxvplmmutbnr', '--compact'], POLYGLOT_ROOT);
+    expect(empty.exitCode).toBe(1);
+    expect(JSON.parse(empty.stdout)).toMatchObject({ status: 'no_candidates', results: [] });
+    const stale = dispatchCockpitCommand(['zoom', 'services/gateway/http-router.ts:1-9000', '--compact', '--source'], POLYGLOT_ROOT);
+    expect(stale.exitCode).toBe(1);
+    expect(JSON.parse(stale.stdout).results[0].status).toBe('range_outside_file');
+  });
+
+  it('checks saved source coordinates against the selected root after a fork, edit or rename', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'zoom-cockpit-coordinates-'));
+    const original = join(parent, 'original');
+    const fork = join(parent, 'fork');
+    const file = 'entry.ts';
+    const renamed = 'moved.ts';
+    const source = (root, target, ...flags) => {
+      const argv = ['zoom', target, '--source', '--compact', ...flags];
+      return JSON.parse(dispatchCockpitCommand(argv, root).stdout).results[0];
+    };
+    try {
+      mkdirSync(original);
+      mkdirSync(fork);
+      const code = 'export const original = true;\n';
+      writeFileSync(join(original, file), code);
+      writeFileSync(join(fork, file), 'export const forked = true;\n');
+      const saved = source(original, 'entry.ts:1-1', '--evidence');
+      expect(saved.source).toContain('original');
+      expect(source(fork, 'entry.ts:1-1', '--expect-sha256', saved.sha256).status).toBe('stale_source');
+      // Identical bytes still belong to distinct worktrees.
+      writeFileSync(join(fork, file), code);
+      const prior = ['--prior-evidence-id', saved.evidenceId];
+      expect(source(fork, 'entry.ts:1-1', ...prior)).not.toHaveProperty('source');
+      expect(source(fork, 'entry.ts:1-1', ...prior).status).toBe('stale_evidence');
+      expect(source(fork, 'entry.ts:1-1', ...prior, '--relocate-identical').status).toBe('stale_evidence');
+
+      writeFileSync(join(original, file), '// moved by one line\nexport const original = true;\n');
+      expect(source(original, 'entry.ts:1-1', '--expect-sha256', saved.sha256).status).toBe('stale_source');
+      expect(source(original, 'entry.ts:1-1', ...prior).status).toBe('stale_evidence');
+      expect(source(original, 'entry.ts:2-2', ...prior).status).toBe('stale_evidence');
+      expect(source(original, 'entry.ts:2-2').source).toBe(saved.source);
+      renameSync(join(original, file), join(original, renamed));
+      expect(source(original, 'entry.ts:1-1', ...prior).status).toBe('unavailable');
+      expect(source(original, 'moved.ts:2-2').source).toBe(saved.source);
+    } finally {
+      for (const path of [join(original, file), join(original, renamed), join(fork, file)]) {
+        try { unlinkSync(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+      for (const path of [original, fork, parent]) {
+        try { rmdirSync(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+    }
+  });
+
+  it('finds a unique identical source slice without graph recovery or source retransmission', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zoom-cockpit-identical-'));
+    const file = join(root, 'entry.ts');
+    const read = (target, ...flags) => {
+      const result = dispatchCockpitCommand(['zoom', target, '--source', '--compact', ...flags], root);
+      return JSON.parse(result.stdout).results[0];
+    };
+    try {
+      const code = "export function keepSource() {\n  return 'stable';\n}\n";
+      writeFileSync(file, code);
+      const saved = read('entry.ts:1-3', '--evidence');
+      const legacyId = createHash('sha256').update(JSON.stringify([
+        'zoom-source-v1', realpathSync(root), 'entry.ts', 1, 3, saved.sha256
+      ])).digest('hex');
+      expect(read('entry.ts:1-3', '--prior-evidence-id', legacyId).status).toBe('unchanged');
+      const find = ['--prior-evidence-id', saved.evidenceId, '--relocate-identical'];
+
+      writeFileSync(file, '// added first line\n' + code + '// changed elsewhere\n');
+      const relocated = read('entry.ts:1-3', ...find);
+      expect(relocated).toMatchObject({ file: 'entry.ts', startLine: 2, endLine: 4, status: 'identical_source' });
+      expect(relocated).not.toHaveProperty('source');
+      expect(read('entry.ts:2-4', '--prior-evidence-id', relocated.evidenceId).status).toBe('unchanged');
+      expect(read('entry.ts:2-4', ...find).status).toBe('stale_evidence');
+      expect(read('entry.ts:1-3', '--prior-evidence-id', legacyId, '--relocate-identical').status).toBe('stale_evidence');
+
+      writeFileSync(file, '// duplicate\n' + code + '\n' + code);
+      expect(read('entry.ts:1-3', ...find).status).toBe('stale_evidence');
+      writeFileSync(file, '// many windows\n'.repeat(10003) + code);
+      expect(read('entry.ts:1-3', ...find).status).toBe('stale_evidence');
+    } finally {
+      unlinkSync(file);
+      rmdirSync(root);
+    }
+  });
+
+  it('returns when the index lock outlasts the tool time budget', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zoom-cockpit-index-root-'));
+    const cache = mkdtempSync(join(tmpdir(), 'zoom-cockpit-index-cache-'));
+    const key = createHash('sha256').update(realpathSync(root)).digest('hex').slice(0, 16);
+    const lock = join(cache, `repo-${key}.lock`);
+    const saved = process.env.COCKPIT_CBM_CACHE_DIR;
+    process.env.COCKPIT_CBM_CACHE_DIR = cache;
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: process.pid }));
+      const started = performance.now();
+      expect(openCbmGraphHandle(root, { timeoutMs: 30 })).toBeNull();
+      expect(performance.now() - started).toBeLessThan(1000);
+    } finally {
+      if (saved === undefined) delete process.env.COCKPIT_CBM_CACHE_DIR;
+      else process.env.COCKPIT_CBM_CACHE_DIR = saved;
+      unlinkSync(lock);
+      rmdirSync(cache);
+      rmdirSync(root);
+    }
+  });
+
+  it('refreshes a moved exact symbol in the same call and rejects ambiguous or unbounded recovery', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'zoom-cockpit-recover-'));
+    const file = join(root, 'entry.ts');
+    const dispatch = createMcpDispatcher({ dispatchCommand: dispatchCockpitCommand, requireRoot: true });
+    const call = (target, options) => dispatch({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'zoom', arguments: { root, targets: [target], source: true, compact: true, ...options } }
+    }).result;
+    const parse = (reply) => JSON.parse(reply.content[0].text);
+    try {
+      writeFileSync(file, "export function resolvePosition() {\n  return 'old';\n}\n");
+      const receipt = parse(call('entry.ts:1-3', { evidence: true })).results[0];
+      const recovery = { priorEvidenceId: receipt.evidenceId, recoverSymbol: 'resolvePosition' };
+      expect(parse(call('entry.ts:1-3', recovery)).results[0].status).toBe('unchanged');
+
+      writeFileSync(file, "// moved\n\nexport function resolvePosition() {\n  return 'current';\n}\n");
+      const reply = call('entry.ts:1-3', recovery);
+      const fresh = parse(reply).results[0];
+      expect(reply.isError).toBeFalsy();
+      expect(fresh).toMatchObject({
+        file: 'entry.ts', startLine: 3, endLine: 5, status: 'refreshed', symbol: 'resolvePosition',
+        source: "export function resolvePosition() {\n  return 'current';\n}"
+      });
+      expect(fresh.evidenceId).not.toBe(receipt.evidenceId);
+      expect(parse(call('entry.ts:3-5', { ...recovery, priorEvidenceId: fresh.evidenceId })).results[0].status).toBe('unchanged');
+      expect(parse(call('entry.ts:1-3', { ...recovery, budget: 35 }))).toEqual({ status: 'budget_exceeded' });
+      const hint = parse(call('entry.ts:1-3', { ...recovery, budget: 95 }));
+      expect(hint).toMatchObject({
+        status: 'budget_exceeded', file: 'entry.ts', startLine: 3, endLine: 5, fallback: 'read_subrange'
+      });
+      expect(hint).not.toHaveProperty('source');
+      expect(hint.minimumBudget).toBeGreaterThan(95);
+      expect(parse(call('entry.ts:1-3', { ...recovery, budget: hint.minimumBudget })).results[0]).toEqual(fresh);
+      const partial = call('entry.ts:1-3', { ...recovery, recoverSymbol: 'Position' });
+      expect(parse(partial).results[0]).toMatchObject({ status: 'stale_evidence', fallback: 'relocate' });
+
+      writeFileSync(file, "export class A {\n  resolvePosition() { return 'one'; }\n}\n"
+        + "export class B {\n  resolvePosition() { return 'two'; }\n}\n");
+      const ambiguous = call('entry.ts:1-3', recovery);
+      expect(ambiguous.isError).toBe(true);
+      expect(parse(ambiguous).results[0]).toMatchObject({ status: 'stale_evidence', fallback: 'relocate' });
+      expect(parse(ambiguous).results[0]).not.toHaveProperty('source');
+    } finally {
+      closeAllCbmHandles();
+      unlinkSync(file);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          rmdirSync(root);
+          break;
+        } catch (error) {
+          if (error.code !== 'EBUSY' || attempt === 5) throw error;
+          await delay(100);
+        }
+      }
+    }
+  }, 25000);
+
   it('renders Zoom-0 brief, Zoom-1 group list, Zoom-2 source slice, and polyglot impact radar', () => {
     const brief = dispatchCockpitCommand(['brief', '--json'], POLYGLOT_ROOT);
     expect(brief.exitCode).toBe(0);

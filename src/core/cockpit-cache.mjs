@@ -1,12 +1,12 @@
 // 跨进程单飞文件锁投影缓存与零子进程 Git 引用快速指纹器（O_CREAT|O_EXCL + kill(pid,0) ESRCH 自愈，<= 350 行）
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { walk } from '../shared/fs-walk.mjs';
 import { sha256 } from '../shared/hash.mjs';
 import { readJsonStrict } from '../shared/io.mjs';
 
-export const CK_CACHE_SCHEMA = 'zc-idx-v1';
+export const CK_CACHE_SCHEMA = 'zc-idx-v2';
 export const CK_SKIP_DIRS = [
   'node_modules', '.git', '.donegate', '.cockpit', '.dsh', '.deps', '.venv', 'venv',
   '__pycache__', '.pytest_cache', '.mypy_cache', 'target', 'build', 'dist', '_dist', '.next', 'vendor', 'coverage', 'reports'
@@ -74,13 +74,11 @@ export function readGitHeadTokenFast(root, fallback = 'uncommitted') {
 
 export function computeQuickRepoFingerprint(root, fallbackHead = '', namespace = '') {
   const headToken = readGitHeadTokenFast(root, fallbackHead || 'uncommitted');
-  let count = 0, maxMtime = 0, totalSize = 0;
+  const entries = [];
   const bump = (abs) => {
     try {
       const st = statSync(abs);
-      count++;
-      totalSize += st.size;
-      if (st.mtimeMs > maxMtime) maxMtime = Math.floor(st.mtimeMs);
+      entries.push(JSON.stringify([relative(root, abs), st.size, st.mtimeMs, st.ctimeMs]));
     } catch { /* ignore */ }
   };
   for (const cfg of listRootRegularFiles(root)) {
@@ -93,8 +91,8 @@ export function computeQuickRepoFingerprint(root, fallbackHead = '', namespace =
     if (!existsSync(absD)) continue;
     for (const f of walk(absD, { skipDirs: CK_SKIP_DIRS }).files) bump(f);
   }
-  const nsTag = namespace ? `|ns:${namespace}` : '';
-  return sha256(`${CK_CACHE_SCHEMA}${nsTag}|${root}|${headToken}|${count}|${maxMtime}|${totalSize}`).slice(0, 24);
+  entries.sort();
+  return sha256(JSON.stringify([CK_CACHE_SCHEMA, namespace, root, headToken, entries])).slice(0, 24);
 }
 
 function tryReadValidCache(cacheFile, root) {

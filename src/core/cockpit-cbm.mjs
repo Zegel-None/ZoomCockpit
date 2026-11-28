@@ -8,7 +8,7 @@ import { sha256 } from '../shared/hash.mjs';
 import { readJsonStrict } from '../shared/io.mjs';
 import { applyExportTruthToSymbols, isPhantomHubTarget, kneedleElbowCount, readExportTruth } from './cbm-export-truth.mjs';
 import { buildCallEdgeTrustContext, classifyCallEdge, pickBestCallEdgeTrust } from './cbm-edge-trust.mjs';
-import { computeQuickRepoFingerprint, tryAcquireExclusiveLock } from './cockpit-cache.mjs';
+import { CK_CACHE_SCHEMA, computeQuickRepoFingerprint, tryAcquireExclusiveLock } from './cockpit-cache.mjs';
 
 export { kneedleElbowCount } from './cbm-export-truth.mjs';
 
@@ -78,17 +78,21 @@ function cbmCloseStaleHandlesForRoot(root) {
   }
 }
 
-function runCbmIndexSync(bin, root, slotDir, readyFile, fp) {
+function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   cbmCloseStaleHandlesForRoot(root);
   mkdirSync(slotDir, { recursive: true });
   const cliArgs = ['cli', '--quiet', 'index_repository', JSON.stringify({ repo_path: root })];
-  const opts = { cwd: root, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', timeout: 60000, windowsHide: true };
-  let r = spawnSync(bin, cliArgs, opts);
-  if ((r.error || r.status !== 0) && process.platform === 'win32') {
+  const opts = { cwd: root, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', windowsHide: true };
+  const index = () => {
+    const remaining = Math.floor(deadline - performance.now());
+    return remaining > 0 ? spawnSync(bin, cliArgs, { ...opts, timeout: Math.min(60000, remaining) }) : null;
+  };
+  let r = index();
+  if (r && (r.error || r.status !== 0) && process.platform === 'win32' && deadline - performance.now() > 150) {
     Atomics.wait(CBM_WAIT_SLICE, 0, 0, 150);
-    r = spawnSync(bin, cliArgs, opts);
+    r = index();
   }
-  if (r.error || r.status !== 0) return null;
+  if (!r || r.error || r.status !== 0) return null;
   const found = locateProjectSqliteFile(slotDir, r.stdout || '');
   if (!found) return null;
   const payload = { fp, project: found.project, dbPath: found.dbPath };
@@ -98,7 +102,8 @@ function runCbmIndexSync(bin, root, slotDir, readyFile, fp) {
   return payload;
 }
 
-export function openCbmGraphHandle(projectRoot) {
+export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
+  const deadline = performance.now() + timeoutMs;
   const DatabaseSync = loadDatabaseSyncCtor();
   const bin = resolveCbmBinary(projectRoot);
   if (!DatabaseSync || !bin || !existsSync(projectRoot)) return null;
@@ -107,7 +112,7 @@ export function openCbmGraphHandle(projectRoot) {
   const memKey = `${root}|${fp}`;
   if (CBM_MEM_CACHE.has(memKey)) return CBM_MEM_CACHE.get(memKey);
 
-  const baseDir = process.env.COCKPIT_CBM_CACHE_DIR || process.env.DONEGATE_CBM_CACHE_DIR || join(tmpdir(), 'zoom-cockpit-cbm-v1');
+  const baseDir = process.env.COCKPIT_CBM_CACHE_DIR || process.env.DONEGATE_CBM_CACHE_DIR || join(tmpdir(), `zoom-cockpit-cbm-${CK_CACHE_SCHEMA}`);
   mkdirSync(baseDir, { recursive: true });
   const slotKey = sha256(root).slice(0, 16);
   const slotDir = join(baseDir, `repo-${slotKey}`);
@@ -116,17 +121,18 @@ export function openCbmGraphHandle(projectRoot) {
 
   let ready = readValidSlotReady(readyFile, fp);
   while (!ready) {
+    if (performance.now() >= deadline) return null;
     const st = tryAcquireExclusiveLock(lockPath);
     if (st === 'UNAVAILABLE') return null;
     if (st === 'ACQUIRED') {
       try {
-        ready = readValidSlotReady(readyFile, fp) || runCbmIndexSync(bin, root, slotDir, readyFile, fp);
+        ready = readValidSlotReady(readyFile, fp) || runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline);
       } finally {
         try { unlinkSync(lockPath); } catch { /* ignore */ }
       }
       break;
     }
-    Atomics.wait(CBM_WAIT_SLICE, 0, 0, 25);
+    Atomics.wait(CBM_WAIT_SLICE, 0, 0, Math.max(0, Math.min(25, deadline - performance.now())));
     ready = readValidSlotReady(readyFile, fp);
   }
   if (!ready) return null;

@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { cmdImpact, getCbmGraphSummary, queryCbmFileGraph } from '../core/index.mjs';
 import { finalizeCliTextView, finalizeZoomCliResult, parseBudgetOption } from './cockpit-budget.mjs';
+import { SOURCE_EVIDENCE_ID } from './cockpit-evidence.mjs';
 import { buildCockpitGraphIndex, extractFullHeaderComment, resolveCockpitAdapter } from './cockpit-index.mjs';
 import { renderBuiltinZoomTopic, renderDecisionsZoom, renderDomainOrContract, renderSingleFileZoom } from './cockpit-render.mjs';
-import { formatPathGovernanceLines, renderBoundedSourceSlice, renderCbmSymbolZoom, renderFileSkeletonZoom } from './cockpit-source.mjs';
+import { formatPathGovernanceLines, renderBoundedSourceSlice, renderCbmSymbolZoom, renderCompactOutline, renderCompactSource, renderFileSkeletonZoom } from './cockpit-source.mjs';
 
 const BUILTIN_TOPICS = new Set(['rules', 'tests', 'gaps', 'all']);
 
@@ -173,6 +174,37 @@ export function cmdZoom(projectRoot, opts = {}) {
       exitCode: 3,
       stderr: `用法：${adapter.cliPrefix} zoom <组编号|文件路径[:起-止]|符号名|rules|tests|gaps|all> [更多目标...] [--skeleton] [--source] [--budget <n>]`
     };
+  }
+  if (opts.expectedSha256 !== undefined && (!opts.compact || !opts.source || targets.length !== 1
+      || typeof opts.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(opts.expectedSha256))) {
+    return { exitCode: 3, stderr: '--expect-sha256 requires one compact source target and a lowercase SHA-256 digest' };
+  }
+  if (opts.evidence !== undefined && (typeof opts.evidence !== 'boolean' || (opts.evidence && (!opts.compact || !opts.source)))) {
+    return { exitCode: 3, stderr: '--evidence requires compact source mode' };
+  }
+  if (opts.priorEvidenceId !== undefined && (!opts.compact || !opts.source || targets.length !== 1
+      || typeof opts.priorEvidenceId !== 'string' || !SOURCE_EVIDENCE_ID.test(opts.priorEvidenceId))) {
+    return { exitCode: 3, stderr: '--prior-evidence-id requires one compact source target and a valid evidence ID' };
+  }
+  if (opts.relocateIdentical !== undefined && (typeof opts.relocateIdentical !== 'boolean'
+      || (opts.relocateIdentical && (!opts.priorEvidenceId || opts.expectedSha256)))) {
+    return { exitCode: 3, stderr: '--relocate-identical requires --prior-evidence-id without --expect-sha256' };
+  }
+  if (opts.recoverSymbol !== undefined && (!opts.priorEvidenceId || opts.expectedSha256
+      || typeof opts.recoverSymbol !== 'string' || !opts.recoverSymbol.trim())) {
+    return { exitCode: 3, stderr: '--recover-symbol requires an exact symbol and --prior-evidence-id without --expect-sha256' };
+  }
+  if (opts.symbol !== undefined && (!opts.compact || !opts.skeleton || opts.source || targets.length !== 1
+      || typeof opts.symbol !== 'string' || !opts.symbol.trim())) {
+    return { exitCode: 3, stderr: '--symbol requires a nonempty name and one compact skeleton target' };
+  }
+  if (opts.compact) {
+    const budget = budgetOpt.value ?? 4000;
+    if (opts.source) return renderCompactSource(projectRoot, targets, budget, opts);
+    if (opts.skeleton && targets.length === 1) {
+      return renderCompactOutline(projectRoot, targets[0], budget, opts.symbol);
+    }
+    return { exitCode: 3, stderr: '--compact requires --source or --skeleton for one file' };
   }
   if (targets[0] === 'impact') {
     return cmdImpact(projectRoot, { targets: targets.slice(1), json: opts.json, budget: opts.budget, adapterId: adapter.id, cliPrefix: adapter.cliPrefix });

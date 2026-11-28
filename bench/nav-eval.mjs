@@ -176,19 +176,41 @@ export function retrieveZoomLocate(root, query, k = 10, meta = null) {
   }
 }
 
-export const RETRIEVERS = {
+export function retrieveZoomCompact(root, query, k = 10, meta = null) {
+  const res = cmdLocate(root, { query, k, budget: 4000, compact: true });
+  if (meta) meta.outputChars = (res.stdout ?? res.stderr ?? '').length;
+  if (res.exitCode !== 0) return [];
+  return JSON.parse(res.stdout).results.map((item) => item.file);
+}
+
+const BASELINE_RETRIEVERS = {
   'grep-raw': retrieveGrepRaw,
   'grep-bm25': retrieveGrepBm25,
   'cbm-fts': retrieveCbmFts,
   'zoom-locate': retrieveZoomLocate
 };
 
+export const RETRIEVERS = { ...BASELINE_RETRIEVERS, 'zoom-compact': retrieveZoomCompact };
+
 export function scorePredictions(runs) {
   const n = runs.length;
-  if (n === 0) return { count: 0, recallAt1: 0, recallAt3: 0, recallAt5: 0, recallAt10: 0, mrr: 0, avgTokens: 0, avgMs: 0 };
+  if (n === 0) return { count: 0, recallAt1: 0, recallAt3: 0, recallAt5: 0, recallAt10: 0, allGoldAt5: 0, goldCoverageAt5: 0, emptyOnNoAnswer: null, mrr: 0, avgTokens: 0, avgMs: 0 };
   let r1 = 0, r3 = 0, r5 = 0, r10 = 0, mrrSum = 0, tokSum = 0, msSum = 0;
+  let goldCount = 0, allGoldAt5 = 0, goldCoverageAt5 = 0, noGoldCount = 0, stopped = 0;
   for (const r of runs) {
     const goldSet = new Set(r.gold);
+    const groups = r.goldGroups ?? [...goldSet].map((file) => [file]);
+    if (groups.length > 0) {
+      const top5 = new Set(r.retrieved.slice(0, 5));
+      const hitsAt5 = groups.filter((group) => group.some((file) => top5.has(file))).length;
+      goldCount++;
+      allGoldAt5 += Number(hitsAt5 === groups.length);
+      goldCoverageAt5 += hitsAt5 / groups.length;
+    }
+    if (r.noAnswer === true) {
+      noGoldCount++;
+      stopped += Number(r.retrieved.length === 0);
+    }
     const hitIdx = r.retrieved.findIndex((f) => goldSet.has(f));
     if (hitIdx >= 0) {
       if (hitIdx < 1) r1++;
@@ -200,13 +222,17 @@ export function scorePredictions(runs) {
     tokSum += Math.ceil((r.outputChars || 0) / 3);
     msSum += r.ms || 0;
   }
+  const positiveDenominator = Math.max(1, n - noGoldCount);
   return {
     count: n,
-    recallAt1: Number((r1 / n).toFixed(4)),
-    recallAt3: Number((r3 / n).toFixed(4)),
-    recallAt5: Number((r5 / n).toFixed(4)),
-    recallAt10: Number((r10 / n).toFixed(4)),
-    mrr: Number((mrrSum / n).toFixed(4)),
+    recallAt1: Number((r1 / positiveDenominator).toFixed(4)),
+    recallAt3: Number((r3 / positiveDenominator).toFixed(4)),
+    recallAt5: Number((r5 / positiveDenominator).toFixed(4)),
+    recallAt10: Number((r10 / positiveDenominator).toFixed(4)),
+    allGoldAt5: goldCount ? Number((allGoldAt5 / goldCount).toFixed(4)) : 0,
+    goldCoverageAt5: goldCount ? Number((goldCoverageAt5 / goldCount).toFixed(4)) : 0,
+    emptyOnNoAnswer: noGoldCount ? Number((stopped / noGoldCount).toFixed(4)) : null,
+    mrr: Number((mrrSum / positiveDenominator).toFixed(4)),
     avgTokens: Number((tokSum / n).toFixed(1)),
     avgMs: Number((msSum / n).toFixed(2))
   };
@@ -264,11 +290,29 @@ export function verifyHiddenZeroLexicalOverlap(repoRoot, hiddenItems) {
   return { total: hiddenItems.length, strictZeroOverlap: strictZeroCount, strictSubwordZeroOverlap: strictSubwordZeroCount };
 }
 
-export function runBenchmarkSuite({ suite = 'polyglot', repoRoot = null, hiddenPath = null, k = 10, methods = Object.keys(RETRIEVERS) } = {}) {
+function loadFrozenTasks(root, datasetPath) {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  if (head.status !== 0) throw new Error('Frozen evaluation requires a Git checkout');
+  const status = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
+  if (status.status !== 0 || status.stdout.trim()) throw new Error('Frozen evaluation requires a clean working tree');
+  const items = JSON.parse(readFileSync(resolve(datasetPath), 'utf8'))
+    .filter((task) => task.commit === head.stdout.trim()).map((task) => {
+      const goldGroups = (task.required ?? []).map((alternatives) => [...new Set(alternatives.map((range) => range.file))]);
+      return { ...task, goldGroups, gold: [...new Set(goldGroups.flat())] };
+    });
+  if (items.length === 0) throw new Error(`No frozen tasks for commit ${head.stdout.trim()}`);
+  return items;
+}
+
+export function runBenchmarkSuite({ suite = 'polyglot', repoRoot = null, hiddenPath = null, datasetPath = null, k = 10, methods = Object.keys(BASELINE_RETRIEVERS) } = {}) {
+  for (const name of methods) {
+    if (!Object.hasOwn(RETRIEVERS, name)) throw new Error(`Unknown retrieval method: ${name}`);
+  }
   const targetRoot = suite === 'polyglot' && !repoRoot
     ? join(BENCH_DIR, 'fixtures', 'polyglot-shop')
     : resolve(repoRoot || process.cwd());
 
+  const frozenItems = datasetPath ? loadFrozenTasks(targetRoot, datasetPath) : null;
   const cbm = openCbmGraphHandle(targetRoot);
   if (!cbm) {
     return { error: 'no-cbm', message: '未检测到 codebase-memory-mcp 图谱引擎，请先运行 zoom-cockpit setup' };
@@ -276,7 +320,10 @@ export function runBenchmarkSuite({ suite = 'polyglot', repoRoot = null, hiddenP
 
   let items = [];
   let splits = [];
-  if (suite === 'polyglot' && !repoRoot) {
+  if (frozenItems) {
+    items = frozenItems;
+    splits = [...new Set(items.map((item) => item.split)), 'all'];
+  } else if (suite === 'polyglot' && !repoRoot) {
     items = JSON.parse(readFileSync(join(BENCH_DIR, 'datasets', 'polyglot-eval.json'), 'utf8'));
     splits = ['lexical', 'hidden', 'all'];
   } else {
@@ -293,20 +340,22 @@ export function runBenchmarkSuite({ suite = 'polyglot', repoRoot = null, hiddenP
   const overlapAudit = hiddenSubset.length > 0 ? verifyHiddenZeroLexicalOverlap(targetRoot, hiddenSubset) : null;
 
   const results = {};
+  const perTask = {};
   for (const name of methods) {
     const fn = RETRIEVERS[name];
-    if (!fn) continue;
-    results[name] = {};
-    for (const sp of splits) {
-      const sub = sp === 'all' ? items : items.filter((x) => x.split === sp);
-      const runs = sub.map((q) => {
-        const meta = { outputChars: 0 };
-        const t0 = performance.now();
-        const retrieved = fn(targetRoot, q.query, k, meta, cachedFiles);
-        return { retrieved, gold: q.gold, outputChars: meta.outputChars, ms: performance.now() - t0 };
-      });
-      results[name][sp] = scorePredictions(runs);
-    }
+    const runs = items.map((task) => {
+      const meta = { outputChars: 0 };
+      const start = performance.now();
+      const retrieved = fn(targetRoot, task.query, k, meta, cachedFiles);
+      return {
+        id: task.id, split: task.split, retrieved, gold: task.gold, goldGroups: task.goldGroups,
+        noAnswer: task.noAnswer, outputChars: meta.outputChars, ms: performance.now() - start
+      };
+    });
+    results[name] = Object.fromEntries(splits.map((split) => [
+      split, scorePredictions(split === 'all' ? runs : runs.filter((run) => run.split === split))
+    ]));
+    if (frozenItems) perTask[name] = runs;
   }
 
   return {
@@ -316,7 +365,8 @@ export function runBenchmarkSuite({ suite = 'polyglot', repoRoot = null, hiddenP
     splits,
     counts: Object.fromEntries(splits.map((s) => [s, s === 'all' ? items.length : items.filter((x) => x.split === s).length])),
     hiddenOverlapAudit: overlapAudit,
-    results
+    results,
+    ...(frozenItems ? { perTask } : {})
   };
 }
 
@@ -328,10 +378,10 @@ function formatMarkdownReport(rep) {
   ].filter(Boolean);
 
   for (const sp of rep.splits) {
-    lines.push('', `### Split: \`${sp}\` (n = ${rep.counts[sp]})`, '', '| Method | R@1 | R@3 | R@5 | R@10 | MRR | Avg Tokens | Avg Latency (ms) |', '|---|---:|---:|---:|---:|---:|---:|---:|');
+    lines.push('', `### Split: \`${sp}\` (n = ${rep.counts[sp]})`, '', '| Method | R@1 | R@3 | R@5 | R@10 | All Gold@5 | Gold Coverage@5 | MRR | Avg Tokens | Avg Latency (ms) |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
     for (const [mName, spMap] of Object.entries(rep.results)) {
       const m = spMap[sp];
-      lines.push(`| \`${mName}\` | ${pct(m.recallAt1)} | ${pct(m.recallAt3)} | ${pct(m.recallAt5)} | ${pct(m.recallAt10)} | ${m.mrr.toFixed(3)} | ${m.avgTokens.toFixed(1)} | ${m.avgMs.toFixed(2)} |`);
+      lines.push(`| \`${mName}\` | ${pct(m.recallAt1)} | ${pct(m.recallAt3)} | ${pct(m.recallAt5)} | ${pct(m.recallAt10)} | ${pct(m.allGoldAt5)} | ${pct(m.goldCoverageAt5)} | ${m.mrr.toFixed(3)} | ${m.avgTokens.toFixed(1)} | ${m.avgMs.toFixed(2)} |`);
     }
   }
   return lines.join('\n');
@@ -344,7 +394,9 @@ function parseArgs(argv) {
     if (a === '--suite' && argv[i + 1]) opts.suite = argv[++i];
     else if (a === '--repo' && argv[i + 1]) opts.repoRoot = argv[++i];
     else if (a === '--hidden' && argv[i + 1]) opts.hiddenPath = argv[++i];
+    else if (a === '--dataset' && argv[i + 1]) opts.datasetPath = argv[++i];
     else if (a === '--k' && argv[i + 1]) opts.k = Math.max(1, Number(argv[++i]) || 10);
+    else if (a === '--methods' && argv[i + 1]) opts.methods = argv[++i].split(',').map((name) => name.trim());
     else if (a === '--json') opts.json = true;
     else if (a === '--out' && argv[i + 1]) opts.out = argv[++i];
   }

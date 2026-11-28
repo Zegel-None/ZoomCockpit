@@ -132,11 +132,13 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
 
   const locateTool = defineTool({
     name: 'cockpit_locate',
-    description: 'Locate relevant source files for a task description using BM25/header/path seed scoring + in-degree damped Personalized PageRank over the codebase AST and call graph. Prefer cockpit_locate before blind grep when exploring features or cross-file logic.',
+    description: 'Locate relevant source files and cross-file dependencies for a task description. Use direct search for exact literals.',
     parameters: {
       query: { type: 'string', required: true, description: 'Task description, feature symptom, or symbol keywords.' },
       budget: { type: 'number', description: 'Optional positive integer token budget (default 4000).' },
       k: { type: 'number', description: 'Optional max ranked candidates to return (default 15).' },
+      compact: { type: 'boolean', description: 'Return budgeted JSON candidates without embedded file skeletons.' },
+      anchor: { type: 'string', description: 'With compact, limit candidates to dependencies of a known repository-relative file.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
     output: {
@@ -175,7 +177,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const k = checkOptionalPosInt(args.k, 'k', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdLocate(root, { adapter, query: args.query, budget, k });
+      const res = cmdLocate(root, { adapter, query: args.query, budget, k, compact: args.compact, anchor: args.anchor });
       const view = res.stdout || res.stderr || 'locate failed';
       const items = (res.results || []).map((r) => ({ file: r.file, score: r.score, group: r.contract, reason: r.reason }));
       return { ok: res.exitCode === 0, root, tokens: res.tokens ?? estimateTokens(view), results: items, view };
@@ -194,6 +196,13 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       },
       skeleton: { type: 'boolean', description: 'Return high-compression file skeleton (imports + top-level signatures + line spans).' },
       source: { type: 'boolean', description: 'Return bounded raw source lines (takes precedence over skeleton).' },
+      compact: { type: 'boolean', description: 'Return JSON source ranges, or symbol coordinates for a one-file skeleton.' },
+      symbol: { type: 'string', description: 'Optional name filter for a compact skeleton.' },
+      expectedSha256: { type: 'string', description: 'Optional prior SHA-256 fingerprint for one compact source target.' },
+      evidence: { type: 'boolean', description: 'Return evidence IDs with compact source ranges.' },
+      priorEvidenceId: { type: 'string', description: 'Validate one retained range. An unchanged result omits source.' },
+      relocateIdentical: { type: 'boolean', description: 'Recover the coordinates of a unique identical source slice in the same file.' },
+      recoverSymbol: { type: 'string', description: 'Recover stale evidence using an exact symbol in the same file.' },
       budget: { type: 'number', description: 'Optional positive integer token budget cap.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
@@ -221,7 +230,11 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       if (targets.length === 0) throw new ToolArgsError(['targets must contain at least one non-empty target']);
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdZoom(root, { adapter, targets, skeleton: Boolean(args.skeleton), source: Boolean(args.source), budget });
+      const res = cmdZoom(root, {
+        adapter, targets, skeleton: Boolean(args.skeleton), source: Boolean(args.source), compact: args.compact,
+        expectedSha256: args.expectedSha256, symbol: args.symbol, evidence: args.evidence,
+        priorEvidenceId: args.priorEvidenceId, recoverSymbol: args.recoverSymbol, relocateIdentical: args.relocateIdentical, budget
+      });
       const view = res.stdout ? (res.stderr && !res.stdout.includes(res.stderr.split('\n')[0]) ? `${res.stdout}\n${res.stderr}` : res.stdout) : (res.stderr || 'zoom failed');
       return { ok: res.exitCode === 0, root, tokens: estimateTokens(view), view };
     }

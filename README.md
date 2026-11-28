@@ -152,6 +152,29 @@ node bin/zoom-cockpit.mjs zoom services/checkout/replay-fence.ts:1-20 --source -
 
 ## 本地复现测试与公开评测
 
+### 紧凑结果与 agent 轨迹
+
+`locate --compact` 返回候选路径、分数与命中依据。它沿用现有排序并省去候选骨架。已有入口文件时，可试用 `--anchor <file>` 只在它的出向图谱依赖中继续定位。需要行号时，用 `zoom --skeleton --compact` 取得索引中的符号行段，`--symbol <name>` 可按名称筛选。用 `zoom --source --compact` 读取实时源码，可带 `--expect-sha256` 校验行段来自同一文件版本。MCP 和 DSH 对应参数为 `compact`、`anchor`、`symbol` 和 `expectedSha256`。多工作区 MCP 调用继续带上绝对路径 `root`。
+
+```sh
+node bin/zoom-cockpit.mjs locate "校验支付通知签名" --root /path/to/repo --compact --k 5 --budget 300
+node bin/zoom-cockpit.mjs locate "摘要算法" --root /path/to/repo --compact --anchor src/verify.ts
+node bin/zoom-cockpit.mjs zoom src/verify.ts --root /path/to/repo --skeleton --compact --symbol verify
+node bin/zoom-cockpit.mjs zoom src/verify.ts:22-35 --root /path/to/repo --source --compact --budget 400
+node bench/nav-eval.mjs --suite polyglot --k 5 --methods zoom-locate,zoom-compact
+node bench/trace-eval.mjs tasks.json runs.json
+```
+
+成功的紧凑结果以项目现有的字符数估算控制预算，`omitted` 为因预算省略的请求候选或范围数。预算容不下首项时返回 `budget_exceeded`。范围超出当前文件时返回 `range_outside_file`。再次读取同一文件时可传入此前的指纹 `--expect-sha256 <hash>`（MCP 或 DSH 参数 `expectedSha256`），文件变化时返回 `stale_source`，由调用方重新定位。
+
+跨轮保留源码时，用 `zoom --source --compact --evidence` 同时取得源码和 `evidenceId`。后续对同一工作树、路径和行段传 `--prior-evidence-id <id>`，返回 `unchanged` 时复用已保留的原始源码。收到 `stale_evidence` 后重新定位。文件消失或行号超出范围时也重新定位。上下文压缩后如果原始源码已丢失，直接重读。MCP 和 DSH 使用 `evidence: true` 与 `priorEvidenceId`。文件版本变化会使证据失效，包括行段之外的改动。
+
+如果调用方还保有同文件的精确符号名，可在校验证据时加 `--recover-symbol <name>`（MCP 或 DSH 参数 `recoverSymbol`）。证据失效且索引可以确认唯一符号时，`refreshed` 返回当前位置、实时完整符号源码和新证据 ID。调用方应保存新的行号。整段超预算时，如预算容得下提示，结果会给出新行号及 `minimumBudget`，供调用方缩小范围。同名、缺少索引或文件已改名时需要重新定位。
+
+如果只需确认原片段的文本及位置，加 `--relocate-identical`（MCP 或 DSH 参数 `relocateIdentical`）。同一文件版本已变时，工具在限定扫描量内找唯一的原始文本。匹配返回 `identical_source`、新行号和新证据 ID，宿主复用已保留的源码。出现多处相同文本或超过扫描预算时，按正常失效处理。两个参数可一起用，先查相同文本，再查精确符号。依赖或外层作用域变化时，读取这些位置的当前证据。精确符号回退的图谱等待与索引构建共享八秒窗口。
+
+轨迹评分使用 [记录格式](./bench/TRACE-EVAL.md)。导航基准新增 `All Gold@5` 和 `Gold Coverage@5`，衡量前五候选的必需文件覆盖。轨迹评分单独统计实际读入的源码和独立测试结果。
+
 ```bash
 npm install          # 仅安装开发态 vitest，生产运行零依赖
 npm test             # 运行核心算法、MCP 双帧协议、DSH 插件契约与基准复现测试

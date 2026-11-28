@@ -8,6 +8,7 @@ export { estimateTokens, scoreSeeds };
 
 const RANK_GRAPH_CACHE = new Map();
 const RANK_GRAPH_CACHE_MAX = 8;
+const SOURCE_DEPENDENCY_EDGES = new Set(['IMPORTS', 'CALLS', 'USAGE']);
 
 const RANK_EDGE_WEIGHTS = {
   IMPORTS: 1.0,
@@ -18,16 +19,20 @@ const RANK_EDGE_WEIGHTS = {
   SEMANTICALLY_RELATED: 0.3
 };
 
-function recordEdge(rawOut, viaSources, u, v, w, type) {
+function recordEdge(rawOut, viaSources, u, v, w, type, ownDirection) {
   rawOut[u].set(v, (rawOut[u].get(v) || 0) + w);
   let targetSources = viaSources.get(v);
   if (!targetSources) {
     targetSources = new Map();
     viaSources.set(v, targetSources);
   }
-  const prev = targetSources.get(u);
-  if (!prev || w > prev.weight) {
-    targetSources.set(u, { fromIdx: u, type, weight: w });
+  let info = targetSources.get(u);
+  if (!info || w > info.weight) {
+    info = { fromIdx: u, type, weight: w, forward: info?.forward };
+    targetSources.set(u, info);
+  }
+  if (ownDirection && SOURCE_DEPENDENCY_EDGES.has(type) && (!info.forward || w > info.forward.weight)) {
+    info.forward = { type, weight: w };
   }
 }
 
@@ -90,8 +95,8 @@ function buildRankGraphFromHandle(h) {
     if (u === undefined || v === undefined) continue;
     const w = collectEdgeWeight(h.root, r, trustCtx);
     if (w <= 0) continue;
-    recordEdge(rawOut, viaSources, u, v, w, r.type);
-    recordEdge(rawOut, viaSources, v, u, w * 0.5, r.type);
+    recordEdge(rawOut, viaSources, u, v, w, r.type, true);
+    recordEdge(rawOut, viaSources, v, u, w * 0.5, r.type, false);
     inDeg[v] += 1;
     inDeg[u] += 0.5;
   }
@@ -112,6 +117,19 @@ export function loadRankGraph(projectRoot) {
   }
   RANK_GRAPH_CACHE.set(cacheKey, graph);
   return graph;
+}
+
+// Follow dependencies of an actual file without reintroducing unrelated global candidates.
+export function listAnchorDependencies(graph, anchor) {
+  const from = graph.idx.get(anchor);
+  if (from === undefined) return null;
+  const neighbors = [];
+  for (const [target, weight] of graph.out[from]) {
+    const edge = graph.viaSources.get(target)?.get(from)?.forward;
+    if (!edge) continue;
+    neighbors.push({ file: graph.files[target], weight, via: { from: anchor, type: edge.type } });
+  }
+  return neighbors;
 }
 
 function populateSeedVec(s, idx, seeds) {

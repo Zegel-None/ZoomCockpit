@@ -1,6 +1,7 @@
 // 驾驶舱零依赖 stdio MCP 服务（双帧缓冲传输 + JSON-RPC 2.0 生命周期，<= 350 行）
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { SOURCE_EVIDENCE_ID } from './cockpit-evidence.mjs';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const posIntProp = (description) => ({ type: 'integer', minimum: 1, description });
@@ -25,13 +26,15 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
     },
     {
       name: locateName,
-      description: `按任务语义从 CBM 图谱排序定位相关文件与骨架摘要。定位代码时先用 ${locateName}，而不是盲跑 grep。`,
+      description: '按任务语义排序相关文件，包括跨文件依赖。已知精确字面量时直接搜索。',
       inputSchema: {
         type: 'object',
         properties: {
           query: { type: 'string', minLength: 1, description: '任务描述或关键词' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
           k: posIntProp('可选返回候选数量上限（正整数）'),
+          compact: { type: 'boolean', description: '仅返回排序候选和命中依据的预算内 JSON' },
+          anchor: { type: 'string', minLength: 1, description: '可选的已知文件。与 compact 同用，只找此文件依赖的源码文件' },
           root: rootField
         },
         required: requireRoot ? ['query', 'root'] : ['query'],
@@ -47,6 +50,13 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           targets: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '组编号、文件[:起-止]或符号列表' },
           skeleton: { type: 'boolean', description: '仅输出文件骨架摘要' },
           source: { type: 'boolean', description: '直读源码切片（优先级高于 skeleton）' },
+          compact: { type: 'boolean', description: '与 source 同用返回源码与指纹，或与 skeleton 同用返回单文件的符号行段' },
+          symbol: { type: 'string', minLength: 1, description: '紧凑骨架可选符号名筛选' },
+          expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$', description: '可选的单个紧凑源码目标的已读文件指纹' },
+          evidence: { type: 'boolean', description: '随紧凑源码行段返回可跨轮校验的证据 ID。' },
+          priorEvidenceId: { type: 'string', pattern: SOURCE_EVIDENCE_ID.source, description: '仅用于仍保有原始源码的行段。匹配时返回 unchanged 并省略源码。' },
+          relocateIdentical: { type: 'boolean', description: '证据过期时，在同文件内查找唯一的相同源码片段并返回新行号。' },
+          recoverSymbol: { type: 'string', description: '证据过期后按已知的同文件精确符号名重新定位并读取源码。' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
           root: rootField
         },
@@ -164,19 +174,24 @@ function resolveCallRoot(args, baseRoot, requireRoot = false) {
 }
 
 function buildLocateOrBriefArgv(baseCmd, rawName, args) {
-  const allowed = baseCmd === 'brief' ? ['budget', 'root'] : ['query', 'budget', 'k', 'root'];
+  const allowed = baseCmd === 'brief' ? ['budget', 'root'] : ['query', 'budget', 'k', 'root', 'compact', 'anchor'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const bCheck = validatePosInt(args.budget, 'budget');
   if (!bCheck.ok) return bCheck;
   if (baseCmd === 'brief') return { ok: true, argv: ['brief', ...(bCheck.value ? ['--budget', String(bCheck.value)] : [])] };
   if (typeof args.query !== 'string') return { rpcError: 'query must be a string' };
+  if (args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
+  if (args.anchor !== undefined && (typeof args.anchor !== 'string' || !args.anchor.trim())) return { rpcError: 'anchor must be a non-empty file path' };
+  if (args.anchor !== undefined && !args.compact) return { toolError: 'anchor requires compact: true' };
   const kCheck = validatePosInt(args.k, 'k');
   if (!kCheck.ok) return kCheck;
   if (args.query.trim() === '') return { toolError: '参数错误：query 不能为空。' };
   const argv = ['locate'];
   if (bCheck.value) argv.push('--budget', String(bCheck.value));
   if (kCheck.value) argv.push('--k', String(kCheck.value));
+  if (args.compact) argv.push('--compact');
+  if (args.anchor !== undefined) argv.push('--anchor', args.anchor);
   argv.push('--', args.query);
   return { ok: true, argv };
 }
@@ -188,6 +203,38 @@ function validateZoomAndTargets(baseCmd, args) {
   if (baseCmd === 'zoom') {
     if (args.skeleton !== undefined && typeof args.skeleton !== 'boolean') return { rpcError: 'skeleton must be boolean' };
     if (args.source !== undefined && typeof args.source !== 'boolean') return { rpcError: 'source must be boolean' };
+    if (args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
+    if (args.compact && !args.source && !(args.skeleton && args.targets.length === 1)) {
+      return { toolError: 'compact requires source: true or a one-file skeleton' };
+    }
+    if (args.symbol !== undefined && (typeof args.symbol !== 'string' || !args.symbol.trim())) return { rpcError: 'symbol must be a non-empty string' };
+    if (args.symbol !== undefined && (!args.compact || !args.skeleton || args.source || args.targets.length !== 1)) {
+      return { toolError: 'symbol requires one compact skeleton target' };
+    }
+    if (args.expectedSha256 !== undefined && (typeof args.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(args.expectedSha256))) {
+      return { rpcError: 'expectedSha256 must be a lowercase SHA-256 digest' };
+    }
+    if (args.expectedSha256 && (!args.compact || !args.source || args.targets.length !== 1)) {
+      return { toolError: 'expectedSha256 requires one compact source target' };
+    }
+    if (args.evidence !== undefined && typeof args.evidence !== 'boolean') return { rpcError: 'evidence must be boolean' };
+    if (args.evidence && (!args.compact || !args.source)) return { toolError: 'evidence requires compact source mode' };
+    if (args.priorEvidenceId !== undefined && (typeof args.priorEvidenceId !== 'string' || !SOURCE_EVIDENCE_ID.test(args.priorEvidenceId))) {
+      return { rpcError: 'priorEvidenceId must be a valid evidence ID' };
+    }
+    if (args.priorEvidenceId && (!args.compact || !args.source || args.targets.length !== 1)) {
+      return { toolError: 'priorEvidenceId requires one compact source target' };
+    }
+    if (args.relocateIdentical !== undefined && typeof args.relocateIdentical !== 'boolean') return { rpcError: 'relocateIdentical must be boolean' };
+    if (args.relocateIdentical && (!args.priorEvidenceId || args.expectedSha256)) {
+      return { toolError: 'relocateIdentical requires priorEvidenceId and cannot be combined with expectedSha256' };
+    }
+    if (args.recoverSymbol !== undefined && (typeof args.recoverSymbol !== 'string' || !args.recoverSymbol.trim())) {
+      return { rpcError: 'recoverSymbol must be a non-empty string' };
+    }
+    if (args.recoverSymbol && (!args.priorEvidenceId || args.expectedSha256)) {
+      return { toolError: 'recoverSymbol requires priorEvidenceId and cannot be combined with expectedSha256' };
+    }
   }
   if (args.targets.length === 0 || args.targets.some((t) => t.trim() === '')) {
     return { toolError: '参数错误：targets 不能为空数组或空白项。' };
@@ -196,7 +243,9 @@ function validateZoomAndTargets(baseCmd, args) {
 }
 
 function buildZoomOrImpactArgv(baseCmd, rawName, args) {
-  const allowed = baseCmd === 'zoom' ? ['targets', 'skeleton', 'source', 'budget', 'root'] : ['targets', 'budget', 'root'];
+  const allowed = baseCmd === 'zoom'
+    ? ['targets', 'skeleton', 'source', 'budget', 'root', 'compact', 'expectedSha256', 'symbol', 'evidence', 'priorEvidenceId', 'recoverSymbol', 'relocateIdentical']
+    : ['targets', 'budget', 'root'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const tCheck = validateZoomAndTargets(baseCmd, args);
@@ -207,6 +256,13 @@ function buildZoomOrImpactArgv(baseCmd, rawName, args) {
   if (baseCmd === 'zoom') {
     if (args.source) argv.push('--source');
     else if (args.skeleton) argv.push('--skeleton');
+    if (args.compact) argv.push('--compact');
+    if (args.symbol !== undefined) argv.push('--symbol', args.symbol);
+    if (args.expectedSha256) argv.push('--expect-sha256', args.expectedSha256);
+    if (args.evidence) argv.push('--evidence');
+    if (args.priorEvidenceId) argv.push('--prior-evidence-id', args.priorEvidenceId);
+    if (args.relocateIdentical) argv.push('--relocate-identical');
+    if (args.recoverSymbol) argv.push('--recover-symbol', args.recoverSymbol);
   }
   if (bCheck.value) argv.push('--budget', String(bCheck.value));
   argv.push('--', ...args.targets);

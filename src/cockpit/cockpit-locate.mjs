@@ -1,9 +1,10 @@
 // 任务描述直达定位命令（FTS 种子 + 入度阻尼个性化 PageRank + token 预算打包，<= 350 行）
 import {
   buildFileSkeleton, estimateTokens, explainRank,
-  loadRankGraph, personalizedPageRank, scoreSeeds
+  listAnchorDependencies, loadRankGraph, personalizedPageRank, scoreSeeds
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
+import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 
 function clParsePosInt(raw, fallback, flagName) {
   if (raw === undefined) return { ok: true, value: fallback };
@@ -154,26 +155,65 @@ function clRankCandidates(graph, seeds, alpha, k) {
   return { total: rankedAll.length, topSlice: rankedAll.slice(0, k) };
 }
 
+function clCompactResults(graph, seeds, ranked, budget) {
+  function compactCandidate({ file, score, via: dependency }) {
+    if (dependency) return { file, score: Number(score.toFixed(6)), via: dependency };
+    const { seedTerms, via } = explainRank(graph, seeds, file);
+    return {
+      file,
+      score: Number(score.toFixed(6)),
+      ...(seedTerms.length ? { terms: seedTerms.slice(0, 5) } : (via[0] ? { via: via[0] } : {}))
+    };
+  }
+  return packCompactResults(ranked.topSlice.map(compactCandidate), budget, {
+    status: 'ok',
+    total: ranked.total
+  });
+}
+
+function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget) {
+  const file = anchor.trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  const neighbors = listAnchorDependencies(graph, file);
+  if (!neighbors?.length) {
+    const status = neighbors ? 'no_dependencies' : 'anchor_not_indexed';
+    return compactResponse({ status, results: [], fallback: 'workspace_search' }, budget, 1);
+  }
+  const seeds = scoreSeeds(projectRoot, query, { files: neighbors.map((item) => item.file) });
+  const totalWeight = neighbors.reduce((sum, item) => sum + item.weight, 0);
+  const ranked = neighbors.map(({ weight, ...item }) => ({
+    ...item, score: (weight / totalWeight + (seeds.get(item.file) ?? 0)) / (seeds.size ? 2 : 1)
+  }));
+  ranked.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+  return clCompactResults(graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget);
+}
+
 export function cmdLocate(projectRoot, opts = {}) {
   const adapter = resolveCockpitAdapter(opts.adapter);
   const query = String(opts.query || '').trim();
   if (!query) {
-    return { exitCode: 3, stderr: `用法：${adapter.cliPrefix} locate "<任务描述>" [--budget <tok>] [--k <n>] [--json]` };
+    return { exitCode: 3, stderr: `用法：${adapter.cliPrefix} locate "<任务描述>" [--budget <tok>] [--k <n>] [--json|--compact]` };
   }
   const budgetOpt = clParsePosInt(opts.budget, 4000, 'budget');
   if (!budgetOpt.ok) return { exitCode: 3, stderr: budgetOpt.stderr };
   const kOpt = clParsePosInt(opts.k, 15, 'k');
   if (!kOpt.ok) return { exitCode: 3, stderr: kOpt.stderr };
+  if (opts.anchor !== undefined && (!opts.compact || typeof opts.anchor !== 'string' || !opts.anchor.trim())) {
+    return { exitCode: 3, stderr: '--anchor requires --compact and an indexed repository-relative file' };
+  }
 
   const graph = loadRankGraph(projectRoot);
   if (!graph) {
+    if (opts.compact) return compactResponse({ status: 'index_unavailable', fallback: 'workspace_search' }, budgetOpt.value, 3);
     return { exitCode: 3, stderr: `缺少 CBM 图谱索引（codebase-memory-mcp 未就绪），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` };
   }
+  if (opts.anchor !== undefined) return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value);
   const seeds = scoreSeeds(projectRoot, query);
-  if (seeds.size === 0) return clNoSeedResponse(query, Boolean(opts.json));
-
-  const ranked = clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value);
-  if (ranked.topSlice.length === 0) return clNoSeedResponse(query, Boolean(opts.json));
+  const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value) : null;
+  if (!ranked?.topSlice.length) {
+    if (opts.compact) return compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);
+    return clNoSeedResponse(query, Boolean(opts.json));
+  }
+  if (opts.compact) return clCompactResults(graph, seeds, ranked, budgetOpt.value);
 
   const skelMaxTok = clResolveSkeletonBudget(budgetOpt.value);
   const candidates = ranked.topSlice.map((item) => clBuildCandidate(projectRoot, graph, seeds, adapter, item, skelMaxTok));
