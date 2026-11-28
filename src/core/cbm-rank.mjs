@@ -103,8 +103,8 @@ function buildRankGraphFromHandle(h) {
   return { files, idx, out: buildNormalizedAdjacency(rawOut, inDeg), viaSources };
 }
 
-export function loadRankGraph(projectRoot) {
-  const h = openCbmGraphHandle(projectRoot);
+export function loadRankGraph(projectRoot, { handle } = {}) {
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
   if (!h) return null;
   const cacheKey = `${h.root}|${h.fp}`;
   const cached = RANK_GRAPH_CACHE.get(cacheKey);
@@ -281,8 +281,8 @@ function parseRankProps(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
-export function queryCbmFileExports(projectRoot, relFile) {
-  const h = openCbmGraphHandle(projectRoot);
+export function queryCbmFileExports(projectRoot, relFile, { handle } = {}) {
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
   const norm = String(relFile || '').replace(/\\/g, '/').replace(/^\.\//, '');
   if (!h || !norm) return [];
   const rows = h.db.prepare(

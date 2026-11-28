@@ -1,7 +1,7 @@
 // 任务描述直达定位命令（FTS 种子 + 入度阻尼个性化 PageRank + token 预算打包，<= 350 行）
 import {
   buildFileSkeleton, estimateTokens, explainRank,
-  listAnchorDependencies, loadRankGraph, personalizedPageRank, scoreSeeds
+  listAnchorDependencies, loadRankGraph, openCbmGraphHandle, personalizedPageRank, scoreSeeds
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
@@ -171,14 +171,14 @@ function clCompactResults(graph, seeds, ranked, budget) {
   });
 }
 
-function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget) {
+function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle) {
   const file = anchor.trim().replaceAll('\\', '/').replace(/^\.\//, '');
   const neighbors = listAnchorDependencies(graph, file);
   if (!neighbors?.length) {
     const status = neighbors ? 'no_dependencies' : 'anchor_not_indexed';
     return compactResponse({ status, results: [], fallback: 'workspace_search' }, budget, 1);
   }
-  const seeds = scoreSeeds(projectRoot, query, { files: neighbors.map((item) => item.file) });
+  const seeds = scoreSeeds(projectRoot, query, { handle, files: neighbors.map((item) => item.file) });
   const totalWeight = neighbors.reduce((sum, item) => sum + item.weight, 0);
   const ranked = neighbors.map(({ weight, ...item }) => ({
     ...item, score: (weight / totalWeight + (seeds.get(item.file) ?? 0)) / (seeds.size ? 2 : 1)
@@ -201,13 +201,14 @@ export function cmdLocate(projectRoot, opts = {}) {
     return { exitCode: 3, stderr: '--anchor requires --compact and an indexed repository-relative file' };
   }
 
-  const graph = loadRankGraph(projectRoot);
+  const handle = opts.compact ? openCbmGraphHandle(projectRoot) : undefined;
+  const graph = loadRankGraph(projectRoot, { handle });
   if (!graph) {
     if (opts.compact) return compactResponse({ status: 'index_unavailable', fallback: 'workspace_search' }, budgetOpt.value, 3);
     return { exitCode: 3, stderr: `缺少 CBM 图谱索引（codebase-memory-mcp 未就绪），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` };
   }
-  if (opts.anchor !== undefined) return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value);
-  const seeds = scoreSeeds(projectRoot, query);
+  if (opts.anchor !== undefined) return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value, handle);
+  const seeds = scoreSeeds(projectRoot, query, { handle });
   const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value) : null;
   if (!ranked?.topSlice.length) {
     if (opts.compact) return compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);
