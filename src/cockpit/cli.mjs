@@ -16,6 +16,7 @@ export const STANDALONE_HELP = [
   '  brief [--budget <tok>] [--json] [--out <file>]          生成仓库 Zoom-0 顶层模块组与承重枢纽地图',
   '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--json|--compact [--anchor <file>]]  按任务语义定位或查找已知文件的依赖',
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
+  '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
   '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json]  分析多跳调用链与关联单测命令',
   '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',

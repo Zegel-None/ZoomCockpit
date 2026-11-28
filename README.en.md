@@ -125,6 +125,8 @@ node bin/zoom-cockpit.mjs zoom services/checkout/replay-fence.ts:1-20 --source -
 
 Use literal search for exact text and request a bounded source range when you already know the coordinates. Use `locate --compact` for ranked candidates without embedded skeletons. With an entry file in hand, `--anchor <file>` scopes retrieval to its outgoing graph dependencies. `zoom --skeleton --compact` returns indexed symbol spans for a single file.
 
+When the file and exact symbol name are known, `zoom <file> --source --compact --symbol <name>` returns the live source and line range of the unique symbol in one call. Duplicate names and unavailable indexes give explicit statuses.
+
 `zoom --source --compact --evidence` adds an opaque evidence ID to the source response. Provide that ID as `--prior-evidence-id <id>` when the original source is still available to the agent. A matching snapshot returns `unchanged`. `--relocate-identical` can recover the coordinates of a unique identical slice in the same file within a bounded scan. `--recover-symbol <name>` can refresh the full source of a unique exact symbol in the same file. If the refresh exceeds the output budget, it can return the current coordinates so the caller can request a subrange. The symbol fallback has an eight-second index window.
 
 MCP and DSH use `evidence`, `priorEvidenceId`, `relocateIdentical` and `recoverSymbol`. Keep an absolute `root` on each multi-workspace MCP call. See the [trace format](./bench/TRACE-EVAL.md) for measuring candidate retrieval, delivered source and independently tested edits.

@@ -134,30 +134,35 @@ function hasLiveSymbolSpan({ name, startLine, endLine }, lines) {
     && lines.slice(startLine - 1, Math.min(startLine + 3, endLine)).some((line) => line.includes(name));
 }
 
-function recoverCompactSource(range, lines, raw, digest, symbol) {
-  const matches = queryIndexedFileSymbols(range.root, range.rel, { timeoutMs: RECOVERY_INDEX_TIMEOUT_MS })
-    ?.filter(({ name }) => name === symbol);
-  if (matches?.length !== 1 || !hasLiveSymbolSpan(matches[0], lines)) return null;
-  if (realpathSync(resolve(range.root, range.rel)) !== range.abs || !readFileSync(range.abs).equals(raw)) return null;
+function readCompactSymbol(range, lines, raw, digest, symbol, evidence) {
+  const symbols = queryIndexedFileSymbols(range.root, range.rel, { timeoutMs: RECOVERY_INDEX_TIMEOUT_MS });
+  const unresolved = (status) => ({ file: range.rel, symbol, status, fallback: 'workspace_search' });
+  if (!symbols) return unresolved('index_unavailable');
+  const matches = symbols.filter(({ name }) => name === symbol);
+  if (matches.length > 1) return unresolved('ambiguous_symbol');
+  if (matches.length === 0) return unresolved('symbol_not_found');
+  if (!hasLiveSymbolSpan(matches[0], lines)
+      || realpathSync(resolve(range.root, range.rel)) !== range.abs
+      || !readFileSync(range.abs).equals(raw)) return unresolved('stale_source');
   const { startLine, endLine } = matches[0];
-  const relocated = { ...range, startLine, endLine };
   return {
-    ...compactSourceResult(relocated, lines, digest, true),
-    status: 'refreshed',
+    ...compactSourceResult({ ...range, startLine, endLine }, lines, digest, evidence),
     symbol
   };
 }
 
-function readCompactSourceRange(root, target, { expectedSha256, evidence, priorEvidenceId, recoverSymbol, relocateIdentical }) {
+function readCompactSourceRange(root, target, { expectedSha256, evidence, symbol, priorEvidenceId, recoverSymbol, relocateIdentical }) {
   const range = resolveCompactFile(root, target);
   if (!range) return { target, status: 'unavailable' };
-  if (range.endLine === null) return { target, status: 'range_required' };
+  if (symbol && range.endLine !== null) return { target, status: 'file_required' };
+  if (!symbol && range.endLine === null) return { target, status: 'range_required' };
   try {
     const raw = readFileSync(range.abs);
     const digest = sha256(raw);
     if (expectedSha256 && digest !== expectedSha256) return { target, status: 'stale_source', sha256: digest };
     const lines = raw.toString('utf8').split(/\r?\n/);
     if (lines.at(-1) === '') lines.pop();
+    if (symbol) return readCompactSymbol(range, lines, raw, digest, symbol.trim(), evidence);
     const outside = range.endLine > lines.length;
     if (priorEvidenceId) {
       const source = outside ? null : lines.slice(range.startLine - 1, range.endLine).join('\n');
@@ -175,8 +180,8 @@ function readCompactSourceRange(root, target, { expectedSha256, evidence, priorE
       }
     }
     if (recoverSymbol) {
-      const refreshed = recoverCompactSource(range, lines, raw, digest, recoverSymbol);
-      if (refreshed) return refreshed;
+      const refreshed = readCompactSymbol(range, lines, raw, digest, recoverSymbol, true);
+      if (!refreshed.status) return { ...refreshed, status: 'refreshed' };
     }
     if (outside) return { target, status: 'range_outside_file', lines: lines.length };
     if (priorEvidenceId) return { ...sourceCoordinates(range), status: 'stale_evidence', fallback: 'relocate' };
@@ -192,7 +197,7 @@ export function renderCompactSource(root, targets, budget, opts) {
   const status = hasErrors ? 'unresolved_targets' : 'ok';
   const packed = packCompactResults(results, budget, { status }, hasErrors ? 1 : 0);
   const [first] = results;
-  if (packed.exitCode !== 3 || first?.status !== 'refreshed') return packed;
+  if (packed.exitCode !== 3 || typeof first?.source !== 'string' || !first.symbol) return packed;
   const { file, startLine, endLine } = first;
   return compactResponse({
     status: 'budget_exceeded', file, startLine, endLine,

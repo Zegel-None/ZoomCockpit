@@ -51,7 +51,7 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           skeleton: { type: 'boolean', description: '仅输出文件骨架摘要' },
           source: { type: 'boolean', description: '直读源码切片（优先级高于 skeleton）' },
           compact: { type: 'boolean', description: '与 source 同用返回源码与指纹，或与 skeleton 同用返回单文件的符号行段' },
-          symbol: { type: 'string', minLength: 1, description: '紧凑骨架可选符号名筛选' },
+          symbol: { type: 'string', minLength: 1, description: '单文件紧凑骨架的名称筛选，或用 source 读取文件内唯一的精确符号。' },
           expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$', description: '可选的单个紧凑源码目标的已读文件指纹' },
           evidence: { type: 'boolean', description: '随紧凑源码行段返回可跨轮校验的证据 ID。' },
           priorEvidenceId: { type: 'string', pattern: SOURCE_EVIDENCE_ID.source, description: '仅用于仍保有原始源码的行段。匹配时返回 unchanged 并省略源码。' },
@@ -208,8 +208,8 @@ function validateZoomAndTargets(baseCmd, args) {
       return { toolError: 'compact requires source: true or a one-file skeleton' };
     }
     if (args.symbol !== undefined && (typeof args.symbol !== 'string' || !args.symbol.trim())) return { rpcError: 'symbol must be a non-empty string' };
-    if (args.symbol !== undefined && (!args.compact || !args.skeleton || args.source || args.targets.length !== 1)) {
-      return { toolError: 'symbol requires one compact skeleton target' };
+    if (args.symbol !== undefined && (!args.compact || (!args.skeleton && !args.source) || args.targets.length !== 1 || args.priorEvidenceId)) {
+      return { toolError: 'symbol requires one compact file target in skeleton or source mode, without prior evidence' };
     }
     if (args.expectedSha256 !== undefined && (typeof args.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(args.expectedSha256))) {
       return { rpcError: 'expectedSha256 must be a lowercase SHA-256 digest' };

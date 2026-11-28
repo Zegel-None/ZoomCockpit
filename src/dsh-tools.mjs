@@ -197,7 +197,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       skeleton: { type: 'boolean', description: 'Return high-compression file skeleton (imports + top-level signatures + line spans).' },
       source: { type: 'boolean', description: 'Return bounded raw source lines (takes precedence over skeleton).' },
       compact: { type: 'boolean', description: 'Return JSON source ranges, or symbol coordinates for a one-file skeleton.' },
-      symbol: { type: 'string', description: 'Optional name filter for a compact skeleton.' },
+      symbol: { type: 'string', description: 'Filter a compact file skeleton, or read a unique exact symbol from a compact source target.' },
       expectedSha256: { type: 'string', description: 'Optional prior SHA-256 fingerprint for one compact source target.' },
       evidence: { type: 'boolean', description: 'Return evidence IDs with compact source ranges.' },
       priorEvidenceId: { type: 'string', description: 'Validate one retained range. An unchanged result omits source.' },

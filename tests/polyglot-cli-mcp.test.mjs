@@ -3,12 +3,13 @@ import { PassThrough } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   closeAllCbmHandles,
+  computeQuickRepoFingerprint,
   createMcpDispatcher,
   dispatchCockpitCommand,
   encodeMcpMessage,
@@ -70,6 +71,22 @@ describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
       targets: [`${slice.file}:14-14`], source: true, expectedSha256: coordinates.sha256
     });
     expect(JSON.parse(verified.content[0].text).results[0].source).toContain('handleGatewayRequest');
+
+    const exactArgs = { targets: [slice.file], source: true, symbol: 'handleGatewayRequest', evidence: true };
+    const direct = call('zoom', exactArgs);
+    const ordinary = call('zoom', { targets: [`${slice.file}:14-28`], source: true, evidence: true });
+    expect(JSON.parse(direct.content[0].text).results[0]).toEqual({
+      ...JSON.parse(ordinary.content[0].text).results[0], symbol: 'handleGatewayRequest'
+    });
+    const directHint = JSON.parse(call('zoom', { ...exactArgs, budget: 95 }).content[0].text);
+    expect(directHint).toMatchObject({ status: 'budget_exceeded', file: slice.file, startLine: 14, endLine: 28, fallback: 'read_subrange' });
+    expect(call('zoom', { ...exactArgs, budget: directHint.minimumBudget }).content[0].text).toBe(direct.content[0].text);
+    const partialName = call('zoom', { ...exactArgs, symbol: 'GatewayRequest' });
+    expect(JSON.parse(partialName.content[0].text).results[0]).toMatchObject({ status: 'symbol_not_found', fallback: 'workspace_search' });
+    const invalidTarget = call('zoom', { ...exactArgs, targets: [`${slice.file}:14-28`] });
+    expect(JSON.parse(invalidTarget.content[0].text).results[0].status).toBe('file_required');
+    const outdated = call('zoom', { ...exactArgs, expectedSha256: '0'.repeat(64) });
+    expect(JSON.parse(outdated.content[0].text).results[0].status).toBe('stale_source');
 
     const target = `${slice.file}:14-28`;
     const initial = call('zoom', { targets: [target], source: true, evidence: true });
@@ -221,9 +238,29 @@ describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
     }
   });
 
-  it('refreshes a moved exact symbol in the same call and rejects ambiguous or unbounded recovery', async () => {
+  it('refreshes a moved exact symbol in the same call and rejects ambiguous or unbounded recovery', () => {
     const root = mkdtempSync(join(tmpdir(), 'zoom-cockpit-recover-'));
     const file = join(root, 'entry.ts');
+    const cache = mkdtempSync(join(tmpdir(), 'zoom-cockpit-recover-cache-'));
+    const key = createHash('sha256').update(realpathSync(root)).digest('hex').slice(0, 16);
+    const slot = join(cache, `repo-${key}`);
+    const ready = join(slot, 'zc-ready.json');
+    const dbPath = join(slot, 'fixture.db');
+    const previousCache = process.env.COCKPIT_CBM_CACHE_DIR;
+    process.env.COCKPIT_CBM_CACHE_DIR = cache;
+    mkdirSync(slot);
+    const seedIndex = (spans) => {
+      closeAllCbmHandles();
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.exec('CREATE TABLE IF NOT EXISTS nodes (id INTEGER PRIMARY KEY, project, file_path, name, label, start_line, end_line, properties); DELETE FROM nodes');
+        const insert = db.prepare('INSERT INTO nodes VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)');
+        for (const [label, start, end] of spans) insert.run('fixture', 'entry.ts', 'resolvePosition', label, start, end, '{}');
+      } finally {
+        db.close();
+      }
+      writeFileSync(ready, JSON.stringify({ project: 'fixture', dbPath, fp: computeQuickRepoFingerprint(root) }));
+    };
     const dispatch = createMcpDispatcher({ dispatchCommand: dispatchCockpitCommand, requireRoot: true });
     const call = (target, options) => dispatch({
       jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -237,6 +274,7 @@ describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
       expect(parse(call('entry.ts:1-3', recovery)).results[0].status).toBe('unchanged');
 
       writeFileSync(file, "// moved\n\nexport function resolvePosition() {\n  return 'current';\n}\n");
+      seedIndex([['Function', 3, 5]]);
       const reply = call('entry.ts:1-3', recovery);
       const fresh = parse(reply).results[0];
       expect(reply.isError).toBeFalsy();
@@ -259,24 +297,24 @@ describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
 
       writeFileSync(file, "export class A {\n  resolvePosition() { return 'one'; }\n}\n"
         + "export class B {\n  resolvePosition() { return 'two'; }\n}\n");
+      seedIndex([['Method', 2, 2], ['Method', 5, 5]]);
       const ambiguous = call('entry.ts:1-3', recovery);
       expect(ambiguous.isError).toBe(true);
       expect(parse(ambiguous).results[0]).toMatchObject({ status: 'stale_evidence', fallback: 'relocate' });
       expect(parse(ambiguous).results[0]).not.toHaveProperty('source');
+      const exactAmbiguous = parse(call('entry.ts', { symbol: 'resolvePosition' })).results[0];
+      expect(exactAmbiguous).toMatchObject({ status: 'ambiguous_symbol', fallback: 'workspace_search' });
+      expect(exactAmbiguous).not.toHaveProperty('source');
     } finally {
       closeAllCbmHandles();
-      unlinkSync(file);
-      for (let attempt = 0; ; attempt++) {
-        try {
-          rmdirSync(root);
-          break;
-        } catch (error) {
-          if (error.code !== 'EBUSY' || attempt === 5) throw error;
-          await delay(100);
-        }
+      if (previousCache === undefined) delete process.env.COCKPIT_CBM_CACHE_DIR;
+      else process.env.COCKPIT_CBM_CACHE_DIR = previousCache;
+      for (const path of [file, ready, dbPath]) {
+        try { unlinkSync(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       }
+      for (const directory of [slot, cache, root]) rmdirSync(directory);
     }
-  }, 25000);
+  });
 
   it('renders Zoom-0 brief, Zoom-1 group list, Zoom-2 source slice, and polyglot impact radar', () => {
     const brief = dispatchCockpitCommand(['brief', '--json'], POLYGLOT_ROOT);

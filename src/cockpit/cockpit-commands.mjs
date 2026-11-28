@@ -194,9 +194,9 @@ export function cmdZoom(projectRoot, opts = {}) {
       || typeof opts.recoverSymbol !== 'string' || !opts.recoverSymbol.trim())) {
     return { exitCode: 3, stderr: '--recover-symbol requires an exact symbol and --prior-evidence-id without --expect-sha256' };
   }
-  if (opts.symbol !== undefined && (!opts.compact || !opts.skeleton || opts.source || targets.length !== 1
-      || typeof opts.symbol !== 'string' || !opts.symbol.trim())) {
-    return { exitCode: 3, stderr: '--symbol requires a nonempty name and one compact skeleton target' };
+  if (opts.symbol !== undefined && (!opts.compact || (!opts.skeleton && !opts.source) || targets.length !== 1
+      || opts.priorEvidenceId || typeof opts.symbol !== 'string' || !opts.symbol.trim())) {
+    return { exitCode: 3, stderr: '--symbol requires one compact file target in skeleton or source mode, without prior evidence' };
   }
   if (opts.compact) {
     const budget = budgetOpt.value ?? 4000;
