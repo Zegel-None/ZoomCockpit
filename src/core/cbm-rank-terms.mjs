@@ -158,14 +158,16 @@ function resolveFileRankMeta(projectRoot, file, fileHeaders) {
   return projectRoot ? readFileRankMeta(join(projectRoot, file)) : { header: '', body: '' };
 }
 
-function queryFtsFileRanks(handle, term, fileSet) {
+function queryFtsFileRanks(handle, term, fileSet, stableTies) {
   const ranks = new Map();
   if (!handle) return ranks;
   const ftsTerm = `"${term.replace(/"/g, '')}"`;
   let rows = [];
   try {
+    // SQLite row IDs can follow index creation order. Equal scores need a stable file key.
+    const ties = stableTies ? ', n.file_path ASC' : '';
     rows = handle.db.prepare(
-      "SELECT n.file_path FROM nodes_fts f JOIN nodes n ON n.id = f.rowid WHERE nodes_fts MATCH ? AND n.project = ? AND n.label != 'Section' AND n.file_path != '' AND n.file_path NOT LIKE 'tests/%' ORDER BY bm25(nodes_fts) ASC LIMIT 400"
+      `SELECT n.file_path FROM nodes_fts f JOIN nodes n ON n.id = f.rowid WHERE nodes_fts MATCH ? AND n.project = ? AND n.label != 'Section' AND n.file_path != '' AND n.file_path NOT LIKE 'tests/%' ORDER BY bm25(nodes_fts) ASC${ties} LIMIT 400`
     ).all(ftsTerm, handle.project);
   } catch {
     return ranks;
@@ -230,7 +232,7 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
   const matchedTerms = new Map();
 
   for (const termObj of terms) {
-    const ftsRanks = queryFtsFileRanks(handle, termObj.term, fileSet);
+    const ftsRanks = queryFtsFileRanks(handle, termObj.term, fileSet, opts.stableFtsTies);
     const hits = collectSingleTermHits(metaList, ftsRanks, termObj);
     if (hits.length === 0) continue;
     const idf = Math.log(1 + totalFiles / (1 + hits.length));

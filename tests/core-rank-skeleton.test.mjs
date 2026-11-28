@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import {
   applyBudget,
   buildCallEdgeTrustContext,
@@ -12,6 +13,7 @@ import {
   kneedleElbowCount,
   maskCommentsAndStrings,
   personalizedPageRank,
+  scoreSeeds,
   tokenizeRankQuery
 } from '../src/core/index.mjs';
 
@@ -19,6 +21,27 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const POLYGLOT_ROOT = join(REPO_ROOT, 'bench', 'fixtures', 'polyglot-shop');
 
 describe('ZoomCockpit L1 Core Primitives', () => {
+  it('keeps compact lexical scores stable across equivalent FTS insertion orders', () => {
+    const files = ['src/alpha.ts', 'src/zeta.ts'];
+    const fileHeaders = new Map(files.map((file) => [file, '']));
+    const rank = (order, stableFtsTies) => {
+      const db = new DatabaseSync(':memory:');
+      try {
+        db.exec('CREATE TABLE nodes (id INTEGER PRIMARY KEY, project TEXT, label TEXT, file_path TEXT); CREATE VIRTUAL TABLE nodes_fts USING fts5(body)');
+        for (const file of order) {
+          const { lastInsertRowid } = db.prepare('INSERT INTO nodes VALUES (NULL, ?, ?, ?)').run('fixture', 'Function', file);
+          db.prepare('INSERT INTO nodes_fts(rowid, body) VALUES (?, ?)').run(lastInsertRowid, 'widget');
+        }
+        return Object.fromEntries(scoreSeeds(null, 'widget', { handle: { db, project: 'fixture' }, files, fileHeaders, stableFtsTies }));
+      } finally {
+        db.close();
+      }
+    };
+    const reverse = files.slice().reverse();
+    expect(rank(files, false)).not.toEqual(rank(reverse, false));
+    expect(rank(files, true)).toEqual(rank(reverse, true));
+  });
+
   it('splits camelCase, snake_case, and CJK 2-grams while filtering stopwords', () => {
     const terms = tokenizeRankQuery('fix handleGatewayRequest 跨模块调用链');
     const words = terms.map((t) => t.term);
