@@ -111,6 +111,12 @@ describe('ZoomCockpit DSH Host Plugin (@local/dsh-zoom-cockpit)', () => {
     }, exec);
     expect(impactVal.ok).toBe(true);
     expect(impactVal.affectedProdCount).toBeGreaterThanOrEqual(2);
+    const compactImpact = await ctx.registeredTools.get('cockpit_impact').execute({
+      targets: ['services/checkout/outbox-relay.ts'], compact: true, budget: 250
+    }, exec);
+    expect(compactImpact.ok).toBe(true);
+    expect(compactImpact.tokens).toBeLessThanOrEqual(250);
+    expect(JSON.parse(compactImpact.view)).toMatchObject({ status: 'ok', production: impactVal.affectedProdCount });
   });
 
   it('handles bad arguments with ToolArgsError and propagates AbortError cleanly', async () => {

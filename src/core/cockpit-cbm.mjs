@@ -334,8 +334,8 @@ export function queryCbmContractHubs(projectRoot, ownerMap, groupIds, isZeroCont
   };
 }
 
-export function queryCbmImpactGraph(projectRoot, selfFilesSet, rawTargets = []) {
-  const h = openCbmGraphHandle(projectRoot);
+export function queryCbmImpactGraph(projectRoot, selfFilesSet, rawTargets = [], { handle } = {}) {
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
   if (!h) return [];
   const hits = [];
   const fileEdgeStmt = h.db.prepare(

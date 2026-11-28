@@ -71,6 +71,7 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
         type: 'object',
         properties: {
           targets: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '改动文件路径或锚点列表' },
+          compact: { type: 'boolean', description: '返回预算内的影响路径、证据类型和验证命令。' },
           budget: posIntProp('可选 token 预算上限（正整数）'),
           root: rootField
         },
@@ -245,9 +246,10 @@ function validateZoomAndTargets(baseCmd, args) {
 function buildZoomOrImpactArgv(baseCmd, rawName, args) {
   const allowed = baseCmd === 'zoom'
     ? ['targets', 'skeleton', 'source', 'budget', 'root', 'compact', 'expectedSha256', 'symbol', 'evidence', 'priorEvidenceId', 'recoverSymbol', 'relocateIdentical']
-    : ['targets', 'budget', 'root'];
+    : ['targets', 'budget', 'root', 'compact'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
+  if (baseCmd === 'impact' && args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
   const tCheck = validateZoomAndTargets(baseCmd, args);
   if (!tCheck.ok) return tCheck;
   const bCheck = validatePosInt(args.budget, 'budget');
@@ -256,7 +258,6 @@ function buildZoomOrImpactArgv(baseCmd, rawName, args) {
   if (baseCmd === 'zoom') {
     if (args.source) argv.push('--source');
     else if (args.skeleton) argv.push('--skeleton');
-    if (args.compact) argv.push('--compact');
     if (args.symbol !== undefined) argv.push('--symbol', args.symbol);
     if (args.expectedSha256) argv.push('--expect-sha256', args.expectedSha256);
     if (args.evidence) argv.push('--evidence');
@@ -264,6 +265,7 @@ function buildZoomOrImpactArgv(baseCmd, rawName, args) {
     if (args.relocateIdentical) argv.push('--relocate-identical');
     if (args.recoverSymbol) argv.push('--recover-symbol', args.recoverSymbol);
   }
+  if (args.compact) argv.push('--compact');
   if (bCheck.value) argv.push('--budget', String(bCheck.value));
   argv.push('--', ...args.targets);
   return { ok: true, argv };

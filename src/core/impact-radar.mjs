@@ -235,7 +235,7 @@ export function analyzeImpactRadar(projectRoot, rawTargets = [], opts = {}) {
   const resolveOwners = typeof opts?.ownerResolver === 'function' ? opts.ownerResolver : () => [];
   const selfContracts = new Set([...selfFiles].flatMap((sf) => resolveOwners(sf)));
   const candidates = irCollectRepoCandidateFiles(root, selfFiles, opts);
-  const cbmByFile = irMergeCbmHitsByFile(queryCbmImpactGraph(root, selfFiles, rawTargets));
+  const cbmByFile = irMergeCbmHitsByFile(queryCbmImpactGraph(root, selfFiles, rawTargets, { handle: opts.handle }));
 
   const affectedTests = [], affectedProdFiles = [], crossContractSet = new Set();
   for (const { abs, rel } of candidates) {
@@ -254,7 +254,7 @@ export function analyzeImpactRadar(projectRoot, rawTargets = [], opts = {}) {
 
   const directTestSet = new Set(affectedTests.map((t) => t.file));
   const transitiveTests = irInferTransitiveTests(candidates, affectedProdFiles, directTestSet);
-  const rawMultiHop = irInferMultiHopTests(root, selfFiles, { maxHops: 3 });
+  const rawMultiHop = irInferMultiHopTests(root, selfFiles, { maxHops: 3, handle: opts.handle });
   const multiHopTests = rawMultiHop.filter((t) => !(t.hops === 1 && directTestSet.has(t.file)));
   const affectedAdrs = typeof opts?.adrScanner === 'function'
     ? opts.adrScanner(root, selfFiles, affectedProdFiles, new Set([...selfContracts, ...crossContractSet]))

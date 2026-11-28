@@ -1,9 +1,9 @@
 // ZoomCockpit 独立命令行与 stdio MCP 入口调度器（<= 160 行）
 import { resolve } from 'node:path';
-import { cmdImpact } from '../core/index.mjs';
 import { createGenericCockpitAdapter } from './adapter-protocol.mjs';
 import { cmdBrief, cmdZoom } from './cockpit-commands.mjs';
 import { cmdLocate } from './cockpit-locate.mjs';
+import { cmdCockpitImpact } from './cockpit-impact.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
@@ -18,7 +18,7 @@ export const STANDALONE_HELP = [
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
-  '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json]  分析多跳调用链与关联单测命令',
+  '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json|--compact]  分析多跳调用链与关联单测命令',
   '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',
   '  mcp [--root <仓库路径>] [--require-root]                 启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
 ].join('\n');
@@ -73,8 +73,8 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
     });
   }
   if (cmd === 'impact') {
-    return cmdImpact(root, {
-      targets: pos.slice(1), json: Boolean(flags.json), budget: flags.budget,
+    return cmdCockpitImpact(root, {
+      targets: pos.slice(1), json: Boolean(flags.json), compact: Boolean(flags.compact), budget: flags.budget,
       adapterId: adapter.id, cliPrefix: adapter.cliPrefix
     });
   }

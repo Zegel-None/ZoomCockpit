@@ -4,10 +4,11 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cmdImpact, estimateTokens } from './core/index.mjs';
+import { estimateTokens } from './core/index.mjs';
 import { createGenericCockpitAdapter } from './cockpit/adapter-protocol.mjs';
 import { cmdBrief, cmdZoom } from './cockpit/cockpit-commands.mjs';
 import { cmdLocate } from './cockpit/cockpit-locate.mjs';
+import { cmdCockpitImpact } from './cockpit/cockpit-impact.mjs';
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL_DIR = join(PKG_ROOT, 'skills', 'zoom-cockpit');
@@ -250,6 +251,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
         items: { type: 'string' },
         description: 'Modified relative file paths, exported symbol names, or API routes.'
       },
+      compact: { type: 'boolean', description: 'Return budgeted paths, evidence, and test commands as JSON.' },
       budget: { type: 'number', description: 'Optional positive integer token budget cap.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
@@ -280,7 +282,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       if (targets.length === 0) throw new ToolArgsError(['targets must contain at least one non-empty target']);
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdImpact(root, { targets, budget, adapterId: adapter.id, cliPrefix: adapter.cliPrefix });
+      const res = cmdCockpitImpact(root, { targets, budget, compact: args.compact, adapterId: adapter.id, cliPrefix: adapter.cliPrefix });
       const view = res.stdout || res.stderr || 'impact failed';
       const imp = res.impact || {};
       const cmds = [imp.suggestedVitestCommand, imp.suggestedPytestCommand, imp.suggestedGoTestCommand, imp.suggestedCargoTestCommand, ...(imp.suggestedFixtureCommands || [])].filter(Boolean);
@@ -291,7 +293,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
         tokens: estimateTokens(view),
         affectedProdCount: imp.affectedProdFiles?.length || 0,
         affectedTestCount: testTotal,
-        suggestedCommands: cmds,
+        suggestedCommands: args.compact ? [] : cmds,
         view
       };
     }

@@ -127,6 +127,8 @@ Use literal search for exact text and request a bounded source range when you al
 
 When the file and exact symbol name are known, `zoom <file> --source --compact --symbol <name>` returns the live source and line range of the unique symbol in one call. Duplicate names and unavailable indexes give explicit statuses.
 
+`impact <target> --compact --budget <limit>` returns budgeted caller and test records with their evidence and any test commands that fit. The result reports index availability and omitted records. MCP and DSH use `compact: true`.
+
 `zoom --source --compact --evidence` adds an opaque evidence ID to the source response. Provide that ID as `--prior-evidence-id <id>` when the original source is still available to the agent. A matching snapshot returns `unchanged`. `--relocate-identical` can recover the coordinates of a unique identical slice in the same file within a bounded scan. `--recover-symbol <name>` can refresh the full source of a unique exact symbol in the same file. If the refresh exceeds the output budget, it can return the current coordinates so the caller can request a subrange. The symbol fallback has an eight-second index window.
 
 MCP and DSH use `evidence`, `priorEvidenceId`, `relocateIdentical` and `recoverSymbol`. Keep an absolute `root` on each multi-workspace MCP call. See the [trace format](./bench/TRACE-EVAL.md) for measuring candidate retrieval, delivered source and independently tested edits.

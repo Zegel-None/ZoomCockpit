@@ -169,6 +169,8 @@ node bench/trace-eval.mjs tasks.json runs.json
 
 已知文件和精确符号名、还不知道行号时，用 `zoom <文件> --source --compact --symbol <名称>` 一次取得唯一符号的实时源码及行号。MCP 和 DSH 使用同一个 `symbol` 参数。同名、索引不可用或源码已变化时，结果提供可区分的状态。整段超预算时，可根据返回的新坐标缩小范围。
 
+`impact <目标> --compact --budget <上限>` 按记录预算返回受影响的生产文件、相关测试和可容纳的验证命令。结果区分直接引用、反向导入和推断测试，保留行号或关系路径，并报告索引可用性和省略数。MCP 与 DSH 使用 `compact: true`。
+
 跨轮保留源码时，用 `zoom --source --compact --evidence` 同时取得源码和 `evidenceId`。后续对同一工作树、路径和行段传 `--prior-evidence-id <id>`，返回 `unchanged` 时复用已保留的原始源码。收到 `stale_evidence` 后重新定位。文件消失或行号超出范围时也重新定位。上下文压缩后如果原始源码已丢失，直接重读。MCP 和 DSH 使用 `evidence: true` 与 `priorEvidenceId`。文件版本变化会使证据失效，包括行段之外的改动。
 
 如果调用方还保有同文件的精确符号名，可在校验证据时加 `--recover-symbol <name>`（MCP 或 DSH 参数 `recoverSymbol`）。证据失效且索引可以确认唯一符号时，`refreshed` 返回当前位置、实时完整符号源码和新证据 ID。调用方应保存新的行号。整段超预算时，如预算容得下提示，结果会给出新行号及 `minimumBudget`，供调用方缩小范围。同名、缺少索引或文件已改名时需要重新定位。

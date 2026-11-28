@@ -341,6 +341,31 @@ describe('ZoomCockpit CLI & Dual-Frame stdio MCP', () => {
     expect(prodFiles).toContain('workers/billing/refund_reversal.py');
   });
 
+  it('returns a budgeted compact impact result without changing the underlying references', () => {
+    const targets = ['workers/billing/double_entry_book.py'];
+    const original = dispatchCockpitCommand(['impact', ...targets, '--json'], POLYGLOT_ROOT).impact;
+    const dispatch = createMcpDispatcher({ dispatchCommand: dispatchCockpitCommand, requireRoot: true });
+    const call = (values, budget) => dispatch({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'impact', arguments: { root: POLYGLOT_ROOT, targets: values, compact: true, budget } }
+    }).result;
+    const complete = call(targets, 500);
+    const payload = JSON.parse(complete.content[0].text);
+    expect(complete.isError).toBeFalsy();
+    expect(payload).toMatchObject({ status: 'ok', index: 'available', production: original.affectedProdFiles.length, omitted: 0 });
+    expect(payload.results.filter(({ kind }) => kind === 'production').map(({ file }) => file))
+      .toEqual(original.affectedProdFiles.map(({ file }) => file));
+    expect(payload.results[0].evidence).toMatchObject({ type: 'export', line: 2 });
+
+    const short = call(targets, 105);
+    const text = short.content[0].text;
+    expect(estimateTokens(text)).toBeLessThanOrEqual(105);
+    expect(JSON.parse(text).omitted).toBeGreaterThan(0);
+    expect(JSON.parse(call(targets, 30).content[0].text)).toEqual({ status: 'budget_exceeded' });
+    const empty = call(['no_unique_impact_anchor_zqd_421'], 200);
+    expect(JSON.parse(empty.content[0].text)).toMatchObject({ status: 'no_matches', results: [], omitted: 0 });
+  });
+
   it('serves initialize, tools/list, and tools/call over both NDJSON and Content-Length MCP frames', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
