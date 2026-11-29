@@ -10,9 +10,9 @@ whenToUse: >-
   token cost, or analyzing cross-file impact before modifying code.
 ---
 
-# ZoomCockpit — Three-Step Codebase Graph Navigation
+# ZoomCockpit — Three-Step Codebase Graph Navigation (v2)
 
-Start from the information you already have. Read a known line range directly. Search exact literals with `rg`. Use `locate` to find an unknown implementation or its cross-file collaborators. Use `brief` when the task needs a repository-wide map.
+Start from the information you already have. Read a known line range directly. Search exact literals with `rg`. Use `locate` to find an unknown implementation or its cross-file collaborators. Use `brief` for a repository map, or `brief --focus <files|query>` after context compaction or when taking over an unfamiliar/legacy repo.
 
 ## Tool Surface Mapping
 
@@ -20,33 +20,37 @@ Depending on the active environment, invoke the corresponding surface:
 
 | Step | DSH Native Plugin | MCP Server (`zoom-cockpit mcp`) | CLI (`zoom-cockpit`) |
 |---|---|---|---|
-| **0. Repo Map** | `cockpit_brief` | `brief` | `zoom-cockpit brief` |
-| **1. Task Locate** | `cockpit_locate` | `locate` | `zoom-cockpit locate "<task>"` |
+| **0. Repo / Focus Map** | `cockpit_brief` (`focus?`) | `brief` (`focus?`, `budget?`) | `zoom-cockpit brief [--focus <files\|task>] [--budget <tok>]` |
+| **1. Task Locate** | `cockpit_locate` | `locate` (`compact?`, `withSymbols?`, `changed?`, `intent?`, `anchorMode?`, `excludeSeen?`) | `zoom-cockpit locate "<task>" [--compact] [--with-symbols] [--changed <f1,f2>] [--intent auto\|test\|impact]` |
 | **2. Skeleton / Graph** | `cockpit_zoom` (`skeleton: true`) | `zoom` (`skeleton: true`) | `zoom-cockpit zoom <target> --skeleton` |
 | **3. Impact Radar** | `cockpit_impact` | `impact` | `zoom-cockpit impact <file-or-symbol>` |
 | **4. Bounded Source** | `cockpit_zoom` (`source: true`) | `zoom` (`source: true`) | `zoom-cockpit zoom <file:start-end> --source` |
 
 ## Standard Three-Step Workflow
 
-1. **Step 1 — Task-Semantic Graph Discovery (`locate`)**
-   - Start with `cockpit_locate({ query: "<feature, symptom, or module responsibility>", budget: 4000 })`.
-   - `locate` combines BM25/header/path seed scoring with in-degree damped Personalized PageRank (`alpha=0.65`) over `IMPORTS`, `CALLS`, `USAGE`, and git co-change edges, surfacing upstream/downstream collaborators even when they share zero lexical words with your query.
-   - Add `compact: true` if you only need ranked candidates and match reasons. Open a skeleton when you need symbol coordinates.
-   - If the task depends on a repository-wide map, call `cockpit_brief` to view top-level groups and their hubs.
+1. **Step 0 / Step 1 — Focus Map & Task-Semantic Discovery (`brief --focus` + `locate`)**
+   - After context compaction or when onboarding onto a large/unfamiliar repo, call `brief({ focus: "<task or changed files>", budget: 3000 })` to get a personalized focus neighborhood with exported symbol spans plus global Kneedle hubs — without reading the whole repo.
+   - For task retrieval, call `locate({ query: "<feature, symptom, or module>", compact: true, withSymbols: true, budget: 4000 })`.
+     - `locate` combines **Okapi BM25** (`k1=1.5, b=0.75`) seed scoring with **Two-Zone Personalized PageRank** (`alpha=0.65`) so strong direct lexical matches stay at Top-1 while zero-lexical-overlap cross-file collaborators appear right behind them.
+     - On huge repos or when `codebase-memory-mcp` is unavailable, `locate` automatically falls back to **`rg` + BM25** (`mode: "rg_fallback"`) instead of failing.
+     - **One-hop jump (`withSymbols: true`)**: compact `locate` attaches top exported symbol `[startLine-endLine]` coordinates so you can jump directly to `zoom(..., { source: true })` without an extra skeleton turn.
+     - **Automatic intent & change fusion**: pass `changed: ["path/to/edited.ts"]` (or `intent: "test" | "impact"`) to fuse downstream callers and `<=3`-hop tests straight into `locate`. Test queries are auto-detected under `intent: "auto"`.
+     - **Bidirectional anchor (`anchorMode: "both"`)**: default `anchor` follows outgoing dependencies only; pass `anchorMode: "both"` to include incoming callers and gracefully fall back to global BM25+PPR if the anchor is unindexed.
+     - **Session `seen` read-masking**: over MCP, files already opened via `zoom` are automatically downweighted in subsequent `locate` calls (auto-invalidated as soon as the file changes on disk). Pass `includeSeen: true` to opt out, or pass `excludeSeen: [...]` explicitly.
+     - **Early-stop guardrail**: when compact `locate` returns `confidence: "low"` (or `no_candidates`), stop expanding and switch to exact `rg` search or narrow your query instead of reading noisy files.
 
 2. **Step 2 — High-Compression Structure & Call Chain (`zoom` with `skeleton: true`)**
-   - Pass the top candidate file(s) or symbol name(s) into `cockpit_zoom({ targets: ["path/to/file.ts"], skeleton: true })` (or omit `skeleton` to inspect full 2-hop inbound/outbound `CALLS` edges with trust markers).
+   - Pass candidate file(s) or symbol name(s) into `zoom({ targets: ["path/to/file.ts"], skeleton: true })` (or omit `skeleton` to inspect full 2-hop inbound/outbound `CALLS` edges with trust markers).
    - File skeletons retain module headers, imports, re-exports, and top-level function/class signatures with exact `[Lstart-Lend]` spans at ~70%–85% lower token cost than reading full files.
    - Edges prefixed with `≈` denote heuristic name-matched `inferred` calls rather than import-proven edges; verify them before assuming hard coupling.
 
 3. **Step 3 — Impact Check & Bounded Source Slice (`impact` + `zoom` with `source: true`)**
-   - Before changing an exported signature, route, or shared module, run `cockpit_impact({ targets: ["path/to/file.ts"] })` to list direct tests, 1-hop transitive tests, <=3-hop reverse-import tests, and suggested `vitest` / `pytest` / `go test` / `cargo test` commands.
-   - Read only the exact line span you need to edit via `cockpit_zoom({ targets: ["path/to/file.ts:40-95"], source: true })` (or your native `read` tool with those line bounds).
-   - With `source: true` and exact line ranges, `compact: true` returns JSON source plus a file fingerprint. Pass `expectedSha256` on a follow-up read of one target if it relies on that file version. If the response reports `stale_source`, locate the updated range before using it.
+   - Before changing an exported signature, route, or shared module, run `impact({ targets: ["path/to/file.ts"], compact: true })` to list callers, direct/transitive/`<=3`-hop reverse-import tests, and suggested `vitest` / `pytest` / `go test` / `cargo test` commands.
+   - Read only the exact line span you need to edit via `zoom({ targets: ["path/to/file.ts:40-95"], source: true, compact: true })` (or your native `read` tool with those line bounds).
+   - Pass `expectedSha256` or `evidence: true` / `priorEvidenceId` across turns to verify unchanged slices without retransmitting source; if `stale_source` or `stale_evidence` is returned, relocate before editing.
 
-## When Plain `grep` Is Better
+## When Plain `grep` / `rg` Is Better
 
 Do **not** force graph ranking when lexical exact-match is strictly superior:
 - Searching for an **exact error message string literal**, log code, environment variable name, or UUID.
 - Enumerating **100% of occurrences** of an identifier across comments, docs, and templates during a global rename.
-- When `codebase-memory-mcp` is not yet installed (run `zoom-cockpit setup` to install it; until then, `cockpit_brief`, `cockpit_impact` text anchors, and `cockpit_zoom(..., { source: true })` still work).
