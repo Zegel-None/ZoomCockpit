@@ -5,6 +5,7 @@ import { cmdImpact, getCbmGraphSummary, queryCbmFileGraph } from '../core/index.
 import { finalizeCliTextView, finalizeZoomCliResult, parseBudgetOption } from './cockpit-budget.mjs';
 import { SOURCE_EVIDENCE_ID } from './cockpit-evidence.mjs';
 import { buildCockpitGraphIndex, extractFullHeaderComment, resolveCockpitAdapter } from './cockpit-index.mjs';
+import { renderFocusBrief } from './cockpit-focus.mjs';
 import { renderBuiltinZoomTopic, renderDecisionsZoom, renderDomainOrContract, renderSingleFileZoom } from './cockpit-render.mjs';
 import { formatPathGovernanceLines, renderBoundedSourceSlice, renderCbmSymbolZoom, renderCompactOutline, renderCompactSource, renderFileSkeletonZoom } from './cockpit-source.mjs';
 
@@ -34,6 +35,15 @@ export function cmdBrief(projectRoot, opts = {}) {
   const adapter = resolveCockpitAdapter(opts.adapter);
   const idx = buildCockpitGraphIndex(projectRoot, { adapter });
   const cbm = getCbmGraphSummary(idx.root);
+  if (typeof opts.focus === 'string' && opts.focus.trim()) {
+    const focused = renderFocusBrief(idx, cbm, opts, budgetOpt.value);
+    if (focused.exitCode === 0 && typeof opts.out === 'string' && opts.out.trim()) {
+      const absOut = resolve(projectRoot, opts.out.trim());
+      mkdirSync(dirname(absOut), { recursive: true });
+      writeFileSync(absOut, `${focused.stdout}\n`, 'utf8');
+    }
+    return focused;
+  }
   if (opts.json) {
     const payload = {
       head: idx.gitHead,

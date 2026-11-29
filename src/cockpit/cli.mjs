@@ -7,14 +7,14 @@ import { cmdCockpitImpact } from './cockpit-impact.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root']);
+const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests']);
 
 export const STANDALONE_HELP = [
   'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
-  '  brief [--budget <tok>] [--json] [--out <file>]          生成仓库 Zoom-0 顶层模块组与承重枢纽地图',
-  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--json|--compact [--anchor <file>]]  按任务语义定位或查找已知文件的依赖',
+  '  brief [--focus <文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口或任务焦点地图',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--exclude-seen <文件,...>] [--include-tests] [--json|--compact [--anchor <file>]]  按任务语义定位相关源码',
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
@@ -61,8 +61,31 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
   const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
   const adapter = buildStandaloneAdapter(extraOpts.adapter);
   const cmd = pos[0];
-  if (cmd === 'brief') return cmdBrief(root, { adapter, json: Boolean(flags.json), out: flags.out, budget: flags.budget });
-  if (cmd === 'locate') return cmdLocate(root, { adapter, query: pos.slice(1).join(' '), budget: flags.budget, k: flags.k, json: Boolean(flags.json), compact: Boolean(flags.compact), anchor: flags.anchor });
+  if (cmd === 'brief') {
+    return cmdBrief(root, {
+      adapter,
+      json: Boolean(flags.json),
+      out: flags.out,
+      budget: flags.budget,
+      focus: typeof flags.focus === 'string' ? flags.focus : undefined
+    });
+  }
+  if (cmd === 'locate') {
+    const excludeSeen = typeof flags['exclude-seen'] === 'string'
+      ? flags['exclude-seen'].split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    return cmdLocate(root, {
+      adapter,
+      query: pos.slice(1).join(' '),
+      budget: flags.budget,
+      k: flags.k,
+      json: Boolean(flags.json),
+      compact: Boolean(flags.compact),
+      anchor: flags.anchor,
+      excludeSeen,
+      includeTests: Boolean(flags['include-tests'])
+    });
+  }
   if (cmd === 'zoom') {
     return cmdZoom(root, {
       adapter, targets: pos.slice(1), stubs: Boolean(flags.stubs), decisions: Boolean(flags.decisions),

@@ -1,6 +1,6 @@
 // 驾驶舱零依赖 stdio MCP 服务（双帧缓冲传输 + JSON-RPC 2.0 生命周期，<= 350 行）
-import { existsSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { SOURCE_EVIDENCE_ID } from './cockpit-evidence.mjs';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -16,17 +16,21 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
   return [
     {
       name: `${p}brief`,
-      description: `生成 ${brandName} Zoom-0 全局根视口（目录模块组、跨模块承重接口与图谱统计）。`,
+      description: `生成 ${brandName} Zoom-0 全局根视口，或传入 focus 生成围绕指定文件/任务的动态焦点地图。`,
       inputSchema: {
         type: 'object',
-        properties: { budget: posIntProp('可选 token 预算上限（正整数）'), root: rootField },
+        properties: {
+          focus: { type: 'string', minLength: 1, description: '可选焦点文件（逗号分隔相对路径）或任务描述，生成个性化焦点地图' },
+          budget: posIntProp('可选 token 预算上限（正整数）'),
+          root: rootField
+        },
         ...(requireRoot ? { required: ['root'] } : {}),
         additionalProperties: false
       }
     },
     {
       name: locateName,
-      description: '按任务语义排序相关文件，包括跨文件依赖。已知精确字面量时直接搜索。',
+      description: '按任务语义排序相关文件，包括跨文件依赖；会自动降权本会话已通过 zoom 读取且未改动的文件。已知精确字面量时直接搜索。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -35,6 +39,9 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           k: posIntProp('可选返回候选数量上限（正整数）'),
           compact: { type: 'boolean', description: '仅返回排序候选和命中依据的预算内 JSON' },
           anchor: { type: 'string', minLength: 1, description: '可选的已知文件。与 compact 同用，只找此文件依赖的源码文件' },
+          excludeSeen: { type: 'array', items: { type: 'string', minLength: 1 }, description: '可选已读文件路径列表，排序时降权避免重复推荐' },
+          includeSeen: { type: 'boolean', description: '设为 true 时跳过本会话自动已读降权，全量重排' },
+          includeTests: { type: 'boolean', description: '设为 true 时将测试文件纳入候选池' },
           root: rootField
         },
         required: requireRoot ? ['query', 'root'] : ['query'],
@@ -174,15 +181,30 @@ function resolveCallRoot(args, baseRoot, requireRoot = false) {
   return { ok: true, root: target };
 }
 
-function buildLocateOrBriefArgv(baseCmd, rawName, args) {
-  const allowed = baseCmd === 'brief' ? ['budget', 'root'] : ['query', 'budget', 'k', 'root', 'compact', 'anchor'];
+function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
+  const allowed = baseCmd === 'brief'
+    ? ['budget', 'root', 'focus']
+    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'excludeSeen', 'includeSeen', 'includeTests'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const bCheck = validatePosInt(args.budget, 'budget');
   if (!bCheck.ok) return bCheck;
-  if (baseCmd === 'brief') return { ok: true, argv: ['brief', ...(bCheck.value ? ['--budget', String(bCheck.value)] : [])] };
+  if (baseCmd === 'brief') {
+    if (args.focus !== undefined && (typeof args.focus !== 'string' || !args.focus.trim())) {
+      return { rpcError: 'focus must be a non-empty string' };
+    }
+    const argv = ['brief'];
+    if (args.focus) argv.push('--focus', args.focus.trim());
+    if (bCheck.value) argv.push('--budget', String(bCheck.value));
+    return { ok: true, argv };
+  }
   if (typeof args.query !== 'string') return { rpcError: 'query must be a string' };
   if (args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
+  if (args.includeSeen !== undefined && typeof args.includeSeen !== 'boolean') return { rpcError: 'includeSeen must be boolean' };
+  if (args.includeTests !== undefined && typeof args.includeTests !== 'boolean') return { rpcError: 'includeTests must be boolean' };
+  if (args.excludeSeen !== undefined && (!Array.isArray(args.excludeSeen) || args.excludeSeen.some((s) => typeof s !== 'string' || !s.trim()))) {
+    return { rpcError: 'excludeSeen must be an array of non-empty strings' };
+  }
   if (args.anchor !== undefined && (typeof args.anchor !== 'string' || !args.anchor.trim())) return { rpcError: 'anchor must be a non-empty file path' };
   if (args.anchor !== undefined && !args.compact) return { toolError: 'anchor requires compact: true' };
   const kCheck = validatePosInt(args.k, 'k');
@@ -193,6 +215,14 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args) {
   if (kCheck.value) argv.push('--k', String(kCheck.value));
   if (args.compact) argv.push('--compact');
   if (args.anchor !== undefined) argv.push('--anchor', args.anchor);
+  if (args.includeTests) argv.push('--include-tests');
+  const mergedSeen = args.anchor !== undefined
+    ? []
+    : [...new Set([
+        ...(args.includeSeen ? [] : extraSeen),
+        ...((args.excludeSeen || []).map((s) => s.trim().replace(/\\/g, '/').replace(/^\.\//, '')))
+      ])].filter(Boolean);
+  if (mergedSeen.length > 0) argv.push('--exclude-seen', mergedSeen.join(','));
   argv.push('--', args.query);
   return { ok: true, argv };
 }
@@ -284,24 +314,72 @@ function resolveBaseToolCmd(rawName, toolPrefix) {
   return ['brief', 'locate', 'zoom', 'impact'].includes(stripped) ? stripped : null;
 }
 
+function normalizeSeenTarget(rawTarget) {
+  const cleaned = String(rawTarget || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned) return '';
+  return cleaned.replace(/:\d+(?:-\d+)?$/, '');
+}
+
+function recordSessionSeen(sessionSeen, root, targets) {
+  if (!sessionSeen || !root || !Array.isArray(targets)) return;
+  let rootMap = sessionSeen.get(root);
+  if (!rootMap) {
+    rootMap = new Map();
+    sessionSeen.set(root, rootMap);
+  }
+  for (const raw of targets) {
+    const rel = normalizeSeenTarget(raw);
+    if (!rel) continue;
+    try {
+      const st = statSync(join(root, rel));
+      if (st.isFile()) rootMap.set(rel, { mtimeMs: st.mtimeMs, size: st.size });
+    } catch { /* non-file zoom targets like domain ids or symbol names are ignored */ }
+  }
+}
+
+function resolveActiveSessionSeen(sessionSeen, root) {
+  const rootMap = sessionSeen?.get(root);
+  if (!rootMap || rootMap.size === 0) return [];
+  const active = [];
+  for (const [rel, stamp] of rootMap.entries()) {
+    try {
+      const st = statSync(join(root, rel));
+      if (st.isFile() && st.mtimeMs === stamp.mtimeMs && st.size === stamp.size) {
+        active.push(rel);
+      } else {
+        rootMap.delete(rel);
+      }
+    } catch {
+      rootMap.delete(rel);
+    }
+  }
+  return active;
+}
+
 function handleToolCall(params, baseRoot, dispatchCommand, cfg) {
   if (!isPlainObject(params) || typeof params.name !== 'string') return { rpcError: 'Invalid tools/call params' };
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!isPlainObject(args)) return { rpcError: 'arguments must be an object' };
   const { name } = params;
   const baseCmd = resolveBaseToolCmd(name, cfg.toolPrefix);
+  if (!baseCmd) return { rpcError: `Unknown tool: ${name}` };
+  const rootCheck = resolveCallRoot(args, baseRoot, cfg.requireRoot);
+  const sessionSeenForCall = (baseCmd === 'locate' && rootCheck.ok)
+    ? resolveActiveSessionSeen(cfg.sessionSeen, rootCheck.root)
+    : [];
   const built = (baseCmd === 'brief' || baseCmd === 'locate')
-    ? buildLocateOrBriefArgv(baseCmd, name, args)
-    : (baseCmd === 'zoom' || baseCmd === 'impact')
-      ? buildZoomOrImpactArgv(baseCmd, name, args)
-      : { rpcError: `Unknown tool: ${name}` };
+    ? buildLocateOrBriefArgv(baseCmd, name, args, sessionSeenForCall)
+    : buildZoomOrImpactArgv(baseCmd, name, args);
   if (built.rpcError) return { rpcError: built.rpcError };
   if (built.toolError) return { result: { isError: true, content: [{ type: 'text', text: built.toolError }] } };
-  const rootCheck = resolveCallRoot(args, baseRoot, cfg.requireRoot);
   if (rootCheck.rpcError) return { rpcError: rootCheck.rpcError };
   if (rootCheck.toolError) return { result: { isError: true, content: [{ type: 'text', text: rootCheck.toolError }] } };
   try {
-    return { result: formatDispatchResult(dispatchCommand(built.argv, rootCheck.root)) };
+    const res = dispatchCommand(built.argv, rootCheck.root);
+    if (baseCmd === 'zoom' && res.exitCode === 0) {
+      recordSessionSeen(cfg.sessionSeen, rootCheck.root, args.targets);
+    }
+    return { result: formatDispatchResult(res) };
   } catch (err) {
     return { result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } };
   }
@@ -339,7 +417,13 @@ export function createMcpDispatcher({
 } = {}) {
   if (typeof dispatchCommand !== 'function') throw new TypeError('startCockpitMcp requires dispatchCommand function');
   const resolvedRoot = resolve(root);
-  const cfg = { serverName, toolPrefix, requireRoot: Boolean(requireRoot), tools: buildMcpTools(toolPrefix, brandName, { requireRoot }) };
+  const cfg = {
+    serverName,
+    toolPrefix,
+    requireRoot: Boolean(requireRoot),
+    tools: buildMcpTools(toolPrefix, brandName, { requireRoot }),
+    sessionSeen: new Map()
+  };
   return (msg) => dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg);
 }
 
