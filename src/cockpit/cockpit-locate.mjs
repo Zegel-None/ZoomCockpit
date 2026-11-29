@@ -1,11 +1,14 @@
 // 任务描述直达定位命令（FTS 种子 + 入度阻尼个性化 PageRank + token 预算打包，<= 350 行）
 import {
-  buildFileSkeleton, estimateTokens, explainRank, getSeedMatchedTerms,
-  listAnchorDependencies, loadRankGraph, openCbmGraphHandle,
-  rankCandidatesTwoZone, scoreSeeds, searchWithRgFallback
+  analyzeImpactRadar, buildFileSkeleton, estimateTokens, explainRank, getSeedMatchedTerms,
+  getSeedMeta, listAnchorNeighborhood, loadRankGraph, openCbmGraphHandle,
+  queryCbmFileExports, rankCandidatesTwoZone, scoreSeeds, searchWithRgFallback
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
+
+const VALID_INTENTS = new Set(['auto', 'explore', 'test', 'impact', 'trace']);
+const TEST_INTENT_RE = /\b(?:tests?|unit\s*tests?|pytest|vitest|jest|specs?|regression|failing\s+test)\b|测试|单测|用例/i;
 
 function clParsePosInt(raw, fallback, flagName) {
   if (raw === undefined) return { ok: true, value: fallback };
@@ -150,30 +153,95 @@ function clRankCandidates(graph, seeds, alpha, k) {
   return rankCandidatesTwoZone(graph, seeds, { alpha, k });
 }
 
-function clCompactResults(graph, seeds, ranked, budget, extraFields = {}) {
-  function compactCandidate({ file, score, via: dependency }) {
-    if (dependency) return { file, score: Number(score.toFixed(6)), via: dependency };
-    const { seedTerms, via } = graph
-      ? explainRank(graph, seeds, file)
-      : { seedTerms: getSeedMatchedTerms(seeds, file), via: [] };
-    return {
-      file,
-      score: Number(score.toFixed(6)),
-      ...(seedTerms.length ? { terms: seedTerms.slice(0, 5) } : (via[0] ? { via: via[0] } : {}))
-    };
+function clResolveIntent(query, opts) {
+  const raw = opts.intent === undefined ? 'auto' : String(opts.intent).trim().toLowerCase();
+  if (!VALID_INTENTS.has(raw)) {
+    return { ok: false, stderr: `参数错误：--intent 仅支持 auto|explore|test|impact|trace（收到 ${String(opts.intent)}）。` };
   }
-  return packCompactResults(ranked.topSlice.map(compactCandidate), budget, {
+  const changed = Array.isArray(opts.changed)
+    ? opts.changed.map((f) => String(f || '').trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean)
+    : [];
+  const inferred = raw === 'auto'
+    ? (changed.length > 0 ? 'impact' : (TEST_INTENT_RE.test(query) ? 'test' : 'explore'))
+    : raw;
+  const includeTests = Boolean(opts.includeTests) || inferred === 'test' || inferred === 'impact';
+  return { ok: true, intent: inferred, includeTests, changed };
+}
+
+function clMergeChangedImpact(projectRoot, changed, ranked, k, handle) {
+  if (!changed.length) return ranked;
+  const impact = analyzeImpactRadar(projectRoot, changed, { handle, includeTestCalls: true });
+  if (impact.exitCode !== 0) return ranked;
+  const baseList = ranked?.topSlice ? [...ranked.topSlice] : [];
+  const seen = new Set(baseList.map((x) => x.file));
+  const origin = changed[0];
+  const topScore = baseList[0]?.score || 1;
+  const extra = [];
+  const push = (file, type, bonus) => {
+    const norm = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!norm || seen.has(norm)) return;
+    seen.add(norm);
+    extra.push({ file: norm, score: Number((topScore * bonus).toFixed(6)), via: { from: origin, type } });
+  };
+  for (const t of impact.affectedTests || []) push(t.file, 'test_impact', 0.92);
+  for (const t of impact.multiHopTests || []) push(t.file, t.testCall ? 'test_call_path' : 'reverse_import_test', 0.86);
+  for (const p of impact.affectedProdFiles || []) push(p.file, 'impact_caller', 0.84);
+  for (const t of impact.transitiveTests || []) push(t.file, 'inferred_test', 0.78);
+  const merged = [...baseList, ...extra].sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+  return { total: Math.max(ranked?.total || 0, merged.length), topSlice: merged.slice(0, k) };
+}
+
+function clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, opts = {}, extraFields = {}) {
+  function compactCandidate({ file, score, via: dependency }) {
+    const base = dependency
+      ? { file, score: Number(score.toFixed(6)), via: dependency }
+      : (() => {
+          const { seedTerms, via } = graph
+            ? explainRank(graph, seeds, file)
+            : { seedTerms: getSeedMatchedTerms(seeds, file), via: [] };
+          return {
+            file,
+            score: Number(score.toFixed(6)),
+            ...(seedTerms.length ? { terms: seedTerms.slice(0, 5) } : (via[0] ? { via: via[0] } : {}))
+          };
+        })();
+    if (opts.withSymbols && handle) {
+      const syms = queryCbmFileExports(projectRoot, file, { handle })
+        .slice(0, 3)
+        .map(({ name, label, startLine, endLine }) => ({ name, label, startLine, endLine }));
+      if (syms.length > 0) base.symbols = syms;
+    }
+    return base;
+  }
+  const meta = seeds ? getSeedMeta(seeds) : null;
+  const lowConfidence = Boolean(meta && meta.maxRaw > 0 && meta.maxRaw < 1.2);
+  const slice = lowConfidence ? ranked.topSlice.slice(0, Math.min(5, ranked.topSlice.length)) : ranked.topSlice;
+  return packCompactResults(slice.map(compactCandidate), budget, {
     status: 'ok',
     total: ranked.total,
+    ...(lowConfidence ? { confidence: 'low' } : {}),
     ...extraFields
   });
 }
 
-function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle) {
+function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle, opts = {}) {
+  const direction = opts.anchorMode === 'both' ? 'both' : 'outgoing';
   const file = anchor.trim().replaceAll('\\', '/').replace(/^\.\//, '');
-  const neighbors = listAnchorDependencies(graph, file);
+  const neighbors = listAnchorNeighborhood(graph, file, { direction });
   if (!neighbors?.length) {
     const status = neighbors ? 'no_dependencies' : 'anchor_not_indexed';
+    if (direction === 'both') {
+      const seeds = scoreSeeds(projectRoot, query, {
+        handle,
+        stableFtsTies: true,
+        includeTests: Boolean(opts.includeTests),
+        excludeFiles: opts.excludeSeen
+      });
+      const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, k) : null;
+      if (ranked?.topSlice.length) {
+        return clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, opts, { anchorFallback: status });
+      }
+    }
     return compactResponse({ status, results: [], fallback: 'workspace_search' }, budget, 1);
   }
   const seeds = scoreSeeds(projectRoot, query, { handle, stableFtsTies: true, files: neighbors.map((item) => item.file) });
@@ -182,7 +250,7 @@ function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle
     ...item, score: (weight / totalWeight + (seeds.get(item.file) ?? 0)) / (seeds.size ? 2 : 1)
   }));
   ranked.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-  return clCompactResults(graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget);
+  return clCompactResults(projectRoot, handle, graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget, opts);
 }
 
 export function cmdLocate(projectRoot, opts = {}) {
@@ -198,6 +266,11 @@ export function cmdLocate(projectRoot, opts = {}) {
   if (opts.anchor !== undefined && (!opts.compact || typeof opts.anchor !== 'string' || !opts.anchor.trim())) {
     return { exitCode: 3, stderr: '--anchor requires --compact and an indexed repository-relative file' };
   }
+  if (opts.anchorMode !== undefined && opts.anchorMode !== 'outgoing' && opts.anchorMode !== 'both') {
+    return { exitCode: 3, stderr: '--anchor-mode must be outgoing or both' };
+  }
+  const intentOpt = clResolveIntent(query, opts);
+  if (!intentOpt.ok) return { exitCode: 3, stderr: intentOpt.stderr };
 
   const handle = opts.compact ? openCbmGraphHandle(projectRoot) : undefined;
   const graph = loadRankGraph(projectRoot, { handle });
@@ -205,17 +278,18 @@ export function cmdLocate(projectRoot, opts = {}) {
     if (opts.anchor === undefined) {
       const rg = searchWithRgFallback(projectRoot, query, {
         k: kOpt.value,
-        includeTests: Boolean(opts.includeTests),
+        includeTests: intentOpt.includeTests,
         excludeFiles: opts.excludeSeen
       });
       if (rg) {
-        if (!rg.topSlice.length) {
+        const mergedRg = clMergeChangedImpact(projectRoot, intentOpt.changed, rg, kOpt.value, null);
+        if (!mergedRg.topSlice.length) {
           if (opts.compact) return compactResponse({ status: 'no_candidates', mode: 'rg_fallback', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);
           return clNoSeedResponse(query, Boolean(opts.json));
         }
-        if (opts.compact) return clCompactResults(null, rg.seeds, rg, budgetOpt.value, { mode: 'rg_fallback' });
+        if (opts.compact) return clCompactResults(projectRoot, null, null, rg.seeds, mergedRg, budgetOpt.value, opts, { mode: 'rg_fallback' });
         const skelMaxTok = clResolveSkeletonBudget(budgetOpt.value);
-        const candidates = rg.topSlice.map((item) => {
+        const candidates = mergedRg.topSlice.map((item) => {
           const { ownerIds, contract } = clResolveGroupInfo(adapter, item.file);
           const terms = getSeedMatchedTerms(rg.seeds, item.file);
           return {
@@ -226,7 +300,7 @@ export function cmdLocate(projectRoot, opts = {}) {
         });
         const singleLineQuery = query.replace(/[\r\n\t]+/g, ' ').trim();
         const safeQuery = singleLineQuery.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        const header = `${clBuildHeader(safeQuery, rg.seeds.size, candidates.length, rg.total, budgetOpt.value)} [rg_fallback]`;
+        const header = `${clBuildHeader(safeQuery, rg.seeds.size, candidates.length, mergedRg.total, budgetOpt.value)} [rg_fallback]`;
         const footerLines = clBuildFooterLines(candidates[0], adapter);
         const packed = clPackCandidates(candidates, header, safeQuery, budgetOpt.value, footerLines);
         if (packed.kept.length === 0) {
@@ -240,19 +314,28 @@ export function cmdLocate(projectRoot, opts = {}) {
     if (opts.compact) return compactResponse({ status: 'index_unavailable', fallback: 'workspace_search' }, budgetOpt.value, 3);
     return { exitCode: 3, stderr: `缺少 CBM 图谱索引（codebase-memory-mcp 未就绪），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` };
   }
-  if (opts.anchor !== undefined) return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value, handle);
+  if (opts.anchor !== undefined) {
+    return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value, handle, {
+      ...opts,
+      includeTests: intentOpt.includeTests
+    });
+  }
   const seeds = scoreSeeds(projectRoot, query, {
     handle,
     stableFtsTies: opts.compact,
-    includeTests: Boolean(opts.includeTests),
+    includeTests: intentOpt.includeTests,
     excludeFiles: opts.excludeSeen
   });
-  const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value) : null;
+  let ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value) : null;
+  if (intentOpt.changed.length > 0) {
+    ranked = clMergeChangedImpact(projectRoot, intentOpt.changed, ranked, kOpt.value, handle);
+  }
   if (!ranked?.topSlice.length) {
     if (opts.compact) return compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);
     return clNoSeedResponse(query, Boolean(opts.json));
   }
-  if (opts.compact) return clCompactResults(graph, seeds, ranked, budgetOpt.value);
+  const extraCompact = intentOpt.intent !== 'explore' ? { intent: intentOpt.intent } : {};
+  if (opts.compact) return clCompactResults(projectRoot, handle, graph, seeds, ranked, budgetOpt.value, opts, extraCompact);
 
   const skelMaxTok = clResolveSkeletonBudget(budgetOpt.value);
   const candidates = ranked.topSlice.map((item) => clBuildCandidate(projectRoot, graph, seeds, adapter, item, skelMaxTok));

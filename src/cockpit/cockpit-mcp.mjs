@@ -38,7 +38,11 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           budget: posIntProp('可选 token 预算上限（正整数）'),
           k: posIntProp('可选返回候选数量上限（正整数）'),
           compact: { type: 'boolean', description: '仅返回排序候选和命中依据的预算内 JSON' },
-          anchor: { type: 'string', minLength: 1, description: '可选的已知文件。与 compact 同用，只找此文件依赖的源码文件' },
+          anchor: { type: 'string', minLength: 1, description: '可选的已知文件。与 compact 同用，默认只找此文件依赖的源码文件' },
+          anchorMode: { type: 'string', enum: ['outgoing', 'both'], description: '锚点扩散方向：outgoing（默认下游依赖）或 both（双向邻域+未索引自动降级）' },
+          intent: { type: 'string', enum: ['auto', 'explore', 'test', 'impact', 'trace'], description: '可选意图路由：auto 自动识别测试/变更影响，test 纳入单测，impact 融合波及面' },
+          changed: { type: 'array', items: { type: 'string', minLength: 1 }, description: '可选改动文件列表，自动融合调用方与 ≤3 跳关联测试' },
+          withSymbols: { type: 'boolean', description: '与 compact 同用时附带每文件前 3 个导出符号及 [startLine-endLine] 坐标，一步直达源码' },
           excludeSeen: { type: 'array', items: { type: 'string', minLength: 1 }, description: '可选已读文件路径列表，排序时降权避免重复推荐' },
           includeSeen: { type: 'boolean', description: '设为 true 时跳过本会话自动已读降权，全量重排' },
           includeTests: { type: 'boolean', description: '设为 true 时将测试文件纳入候选池' },
@@ -184,7 +188,7 @@ function resolveCallRoot(args, baseRoot, requireRoot = false) {
 function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   const allowed = baseCmd === 'brief'
     ? ['budget', 'root', 'focus']
-    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'excludeSeen', 'includeSeen', 'includeTests'];
+    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'anchorMode', 'intent', 'changed', 'withSymbols', 'excludeSeen', 'includeSeen', 'includeTests'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const bCheck = validatePosInt(args.budget, 'budget');
@@ -202,6 +206,16 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
   if (args.includeSeen !== undefined && typeof args.includeSeen !== 'boolean') return { rpcError: 'includeSeen must be boolean' };
   if (args.includeTests !== undefined && typeof args.includeTests !== 'boolean') return { rpcError: 'includeTests must be boolean' };
+  if (args.withSymbols !== undefined && typeof args.withSymbols !== 'boolean') return { rpcError: 'withSymbols must be boolean' };
+  if (args.anchorMode !== undefined && args.anchorMode !== 'outgoing' && args.anchorMode !== 'both') {
+    return { rpcError: 'anchorMode must be outgoing or both' };
+  }
+  if (args.intent !== undefined && !['auto', 'explore', 'test', 'impact', 'trace'].includes(args.intent)) {
+    return { rpcError: 'intent must be one of auto, explore, test, impact, trace' };
+  }
+  if (args.changed !== undefined && (!Array.isArray(args.changed) || args.changed.some((s) => typeof s !== 'string' || !s.trim()))) {
+    return { rpcError: 'changed must be an array of non-empty strings' };
+  }
   if (args.excludeSeen !== undefined && (!Array.isArray(args.excludeSeen) || args.excludeSeen.some((s) => typeof s !== 'string' || !s.trim()))) {
     return { rpcError: 'excludeSeen must be an array of non-empty strings' };
   }
@@ -215,6 +229,10 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (kCheck.value) argv.push('--k', String(kCheck.value));
   if (args.compact) argv.push('--compact');
   if (args.anchor !== undefined) argv.push('--anchor', args.anchor);
+  if (args.anchorMode !== undefined) argv.push('--anchor-mode', args.anchorMode);
+  if (args.intent !== undefined) argv.push('--intent', args.intent);
+  if (args.changed?.length) argv.push('--changed', args.changed.map((s) => s.trim()).join(','));
+  if (args.withSymbols) argv.push('--with-symbols');
   if (args.includeTests) argv.push('--include-tests');
   const mergedSeen = args.anchor !== undefined
     ? []

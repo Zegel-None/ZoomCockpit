@@ -7,7 +7,7 @@ import { cmdCockpitImpact } from './cockpit-impact.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests']);
+const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests', 'with-symbols']);
 
 export const STANDALONE_HELP = [
   'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
@@ -74,6 +74,9 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
     const excludeSeen = typeof flags['exclude-seen'] === 'string'
       ? flags['exclude-seen'].split(',').map((s) => s.trim()).filter(Boolean)
       : undefined;
+    const changed = typeof flags.changed === 'string'
+      ? flags.changed.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
     return cmdLocate(root, {
       adapter,
       query: pos.slice(1).join(' '),
@@ -82,8 +85,12 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
       json: Boolean(flags.json),
       compact: Boolean(flags.compact),
       anchor: flags.anchor,
+      anchorMode: typeof flags['anchor-mode'] === 'string' ? flags['anchor-mode'] : undefined,
+      intent: typeof flags.intent === 'string' ? flags.intent : undefined,
+      changed,
       excludeSeen,
-      includeTests: Boolean(flags['include-tests'])
+      includeTests: Boolean(flags['include-tests']),
+      withSymbols: Boolean(flags['with-symbols'])
     });
   }
   if (cmd === 'zoom') {

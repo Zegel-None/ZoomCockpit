@@ -132,6 +132,24 @@ export function listAnchorDependencies(graph, anchor) {
   return neighbors;
 }
 
+export function listAnchorNeighborhood(graph, anchor, { direction = 'outgoing' } = {}) {
+  if (direction === 'outgoing') return listAnchorDependencies(graph, anchor);
+  const from = graph.idx.get(anchor);
+  if (from === undefined) return null;
+  const neighbors = [];
+  for (const [target, weight] of graph.out[from]) {
+    const meta = graph.viaSources.get(target)?.get(from);
+    if (!meta) continue;
+    const edge = meta.forward || meta.reverse;
+    if (!edge) continue;
+    const via = meta.forward
+      ? { from: anchor, type: edge.type }
+      : { to: anchor, type: edge.type, direction: 'incoming' };
+    neighbors.push({ file: graph.files[target], weight, via });
+  }
+  return neighbors;
+}
+
 function populateSeedVec(s, idx, seeds) {
   if (seeds instanceof Float64Array || Array.isArray(seeds)) {
     const len = Math.min(s.length, seeds.length);
@@ -226,6 +244,14 @@ export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, dire
       const file = graph.files[i];
       const sw = getSeedWeight(normSeeds, file, i);
       all.push({ file, score: scores[i], seedWeight: sw });
+    }
+  }
+  // Preserve positive-weight seeds outside the production graph (e.g., matched test files when includeTests=true).
+  if (normSeeds instanceof Map) {
+    for (const [file, sw] of normSeeds.entries()) {
+      if (sw > 0 && !graph?.idx?.has(file)) {
+        all.push({ file, score: sw * alpha, seedWeight: sw });
+      }
     }
   }
   if (all.length === 0) return { total: 0, topSlice: [] };
