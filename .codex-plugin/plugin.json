@@ -1,6 +1,6 @@
 {
   "name": "zoom-cockpit",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Zero-dependency codebase knowledge graph navigation engine with progressive 3-step zoom (locate, skeleton zoom, multi-hop impact radar, bounded source slice).\n\nUse ZoomCockpit (`zoom_cockpit` MCP tools: `brief`, `locate`, `zoom`, `impact`) when exploring unfamiliar repositories, tracing zero-lexical-overlap cross-file dependencies, inspecting module structure with low token cost, or checking downstream callers and regression tests before editing code.\n\nAlways pass `root` set to the active workspace absolute path (`--require-root` multi-workspace safety mode). Use plain `rg`/`grep` directly for exact error message literals, UUIDs, environment variable names, or exhaustive 100% global rename audits.",
   "author": {
     "name": "Zegel-None",

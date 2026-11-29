@@ -32,7 +32,7 @@ function readPackageVersion(repoRoot = PKG_ROOT) {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch { /* fallback */ }
-  return '1.2.0';
+  return '2.0.0';
 }
 
 export function resolveCodexHome({ codexHome } = {}) {

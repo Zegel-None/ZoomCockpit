@@ -406,7 +406,7 @@ function handleToolCall(params, baseRoot, dispatchCommand, cfg) {
 function buildInitializeResult(params, serverName) {
   const reqVer = isPlainObject(params) ? params.protocolVersion : undefined;
   const protocolVersion = SUPPORTED_VERSIONS.includes(reqVer) ? reqVer : '2024-11-05';
-  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '1.2.0' } };
+  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '2.0.0' } };
 }
 
 function dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg) {
