@@ -1,7 +1,8 @@
 // 任务描述直达定位命令（FTS 种子 + 入度阻尼个性化 PageRank + token 预算打包，<= 350 行）
 import {
-  buildFileSkeleton, estimateTokens, explainRank,
-  listAnchorDependencies, loadRankGraph, openCbmGraphHandle, personalizedPageRank, scoreSeeds
+  buildFileSkeleton, estimateTokens, explainRank, getSeedMatchedTerms,
+  listAnchorDependencies, loadRankGraph, openCbmGraphHandle,
+  rankCandidatesTwoZone, scoreSeeds, searchWithRgFallback
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
@@ -146,19 +147,15 @@ function clPackCandidates(candidates, header, safeQuery, budget, footerLines) {
 }
 
 function clRankCandidates(graph, seeds, alpha, k) {
-  const scores = personalizedPageRank(graph, seeds, { alpha });
-  const rankedAll = [];
-  for (let i = 0; i < graph.files.length; i++) {
-    if (scores[i] > 0) rankedAll.push({ file: graph.files[i], score: scores[i] });
-  }
-  rankedAll.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-  return { total: rankedAll.length, topSlice: rankedAll.slice(0, k) };
+  return rankCandidatesTwoZone(graph, seeds, { alpha, k });
 }
 
-function clCompactResults(graph, seeds, ranked, budget) {
+function clCompactResults(graph, seeds, ranked, budget, extraFields = {}) {
   function compactCandidate({ file, score, via: dependency }) {
     if (dependency) return { file, score: Number(score.toFixed(6)), via: dependency };
-    const { seedTerms, via } = explainRank(graph, seeds, file);
+    const { seedTerms, via } = graph
+      ? explainRank(graph, seeds, file)
+      : { seedTerms: getSeedMatchedTerms(seeds, file), via: [] };
     return {
       file,
       score: Number(score.toFixed(6)),
@@ -167,7 +164,8 @@ function clCompactResults(graph, seeds, ranked, budget) {
   }
   return packCompactResults(ranked.topSlice.map(compactCandidate), budget, {
     status: 'ok',
-    total: ranked.total
+    total: ranked.total,
+    ...extraFields
   });
 }
 
@@ -204,11 +202,51 @@ export function cmdLocate(projectRoot, opts = {}) {
   const handle = opts.compact ? openCbmGraphHandle(projectRoot) : undefined;
   const graph = loadRankGraph(projectRoot, { handle });
   if (!graph) {
+    if (opts.anchor === undefined) {
+      const rg = searchWithRgFallback(projectRoot, query, {
+        k: kOpt.value,
+        includeTests: Boolean(opts.includeTests),
+        excludeFiles: opts.excludeSeen
+      });
+      if (rg) {
+        if (!rg.topSlice.length) {
+          if (opts.compact) return compactResponse({ status: 'no_candidates', mode: 'rg_fallback', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);
+          return clNoSeedResponse(query, Boolean(opts.json));
+        }
+        if (opts.compact) return clCompactResults(null, rg.seeds, rg, budgetOpt.value, { mode: 'rg_fallback' });
+        const skelMaxTok = clResolveSkeletonBudget(budgetOpt.value);
+        const candidates = rg.topSlice.map((item) => {
+          const { ownerIds, contract } = clResolveGroupInfo(adapter, item.file);
+          const terms = getSeedMatchedTerms(rg.seeds, item.file);
+          return {
+            file: item.file, score: item.score, ownerIds, contract,
+            skeletonLines: clReadSkeletonSummary(projectRoot, item.file, skelMaxTok),
+            reason: terms.length ? `rg 降级 BM25 命中: ${terms.slice(0, 5).join(', ')}` : 'rg 降级匹配'
+          };
+        });
+        const singleLineQuery = query.replace(/[\r\n\t]+/g, ' ').trim();
+        const safeQuery = singleLineQuery.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const header = `${clBuildHeader(safeQuery, rg.seeds.size, candidates.length, rg.total, budgetOpt.value)} [rg_fallback]`;
+        const footerLines = clBuildFooterLines(candidates[0], adapter);
+        const packed = clPackCandidates(candidates, header, safeQuery, budgetOpt.value, footerLines);
+        if (packed.kept.length === 0) {
+          return { exitCode: 3, stderr: `参数错误：--budget ${budgetOpt.value} 过小，无法容纳 1 个降级候选。` };
+        }
+        const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
+        if (!opts.json) return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback' };
+        return { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback' };
+      }
+    }
     if (opts.compact) return compactResponse({ status: 'index_unavailable', fallback: 'workspace_search' }, budgetOpt.value, 3);
     return { exitCode: 3, stderr: `缺少 CBM 图谱索引（codebase-memory-mcp 未就绪），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` };
   }
   if (opts.anchor !== undefined) return clLocateFromAnchor(projectRoot, graph, query, opts.anchor, kOpt.value, budgetOpt.value, handle);
-  const seeds = scoreSeeds(projectRoot, query, { handle, stableFtsTies: opts.compact });
+  const seeds = scoreSeeds(projectRoot, query, {
+    handle,
+    stableFtsTies: opts.compact,
+    includeTests: Boolean(opts.includeTests),
+    excludeFiles: opts.excludeSeen
+  });
   const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, kOpt.value) : null;
   if (!ranked?.topSlice.length) {
     if (opts.compact) return compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1);

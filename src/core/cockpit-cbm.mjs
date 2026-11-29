@@ -29,6 +29,7 @@ function loadDatabaseSyncCtor() {
 
 export function resolveCbmBinary(projectRoot) {
   const envBin = process.env.COCKPIT_CBM_BIN || process.env.DONEGATE_CBM_BIN;
+  if (envBin === 'disabled') return null;
   if (envBin && existsSync(envBin)) return envBin;
   const exe = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
   const extraDirs = [

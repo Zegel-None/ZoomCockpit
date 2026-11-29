@@ -5,6 +5,7 @@ export * from './cbm-edge-trust.mjs';
 export * from './cockpit-cbm.mjs';
 export * from './cbm-rank-terms.mjs';
 export * from './cbm-rank.mjs';
+export * from './rg-fallback.mjs';
 export * from './js-mask-lexer.mjs';
 export * from './cbm-skeleton.mjs';
 export * from './view-budget.mjs';

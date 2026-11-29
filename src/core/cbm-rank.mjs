@@ -216,6 +216,49 @@ export function personalizedPageRank(graph, seeds, { alpha = 0.15, iters = 40, t
   return r;
 }
 
+// Protect strong direct BM25 anchors in Top 1..directSlots while preserving PPR graph neighbors behind them.
+export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, directSlots } = {}) {
+  const scores = personalizedPageRank(graph, seeds, { alpha });
+  const normSeeds = normalizeSeedLookup(seeds);
+  const all = [];
+  for (let i = 0; i < (graph?.files?.length || 0); i++) {
+    if (scores[i] > 0) {
+      const file = graph.files[i];
+      const sw = getSeedWeight(normSeeds, file, i);
+      all.push({ file, score: scores[i], seedWeight: sw });
+    }
+  }
+  if (all.length === 0) return { total: 0, topSlice: [] };
+
+  const maxDirect = directSlots ?? Math.min(2, Math.max(1, Math.floor(k / 3)));
+  const directPool = all
+    .filter((x) => x.seedWeight > 0)
+    .sort((a, b) => b.seedWeight - a.seedWeight || b.score - a.score || a.file.localeCompare(b.file));
+  const topSeed = directPool[0]?.seedWeight || 0;
+  const protectedDirect = directPool
+    .filter((x, idx) => idx < maxDirect && (idx === 0 || x.seedWeight >= topSeed * 0.55));
+  const protectedSet = new Set(protectedDirect.map((x) => x.file));
+
+  const graphPool = all
+    .filter((x) => !protectedSet.has(x.file))
+    .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+  const topGraphScore = graphPool[0]?.score || 0;
+
+  const merged = [
+    ...protectedDirect.map((x, idx) => ({
+      file: x.file,
+      score: Math.max(x.score, topGraphScore + (protectedDirect.length - idx) * 1e-6),
+      zone: 'direct'
+    })),
+    ...graphPool.map((x) => ({
+      file: x.file,
+      score: x.score,
+      zone: x.seedWeight > 0 ? 'direct' : 'graph'
+    }))
+  ];
+  return { total: merged.length, topSlice: merged.slice(0, k) };
+}
+
 function normalizeSeedLookup(seeds) {
   if (!seeds || seeds instanceof Float64Array || Array.isArray(seeds) || typeof seeds !== 'object') return seeds;
   const normMap = new Map();

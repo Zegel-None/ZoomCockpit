@@ -9,12 +9,17 @@ const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|go|rs|java|kt|rb|
 const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
 const RANK_STOP_WORDS = new Set(['the', 'a', 'to', 'of', 'and', 'for', 'in', 'fix', 'feat', 'add', 'update', 'with', 'from']);
 const SEED_TERMS_MAP = new WeakMap();
+const SEED_META_MAP = new WeakMap();
 const HEADER_CACHE = new Map();
 const HEADER_CACHE_MAX = 512;
 
-export function isRankSourceFile(relPath) {
+export function isRankSourceFile(relPath, { includeTests = false } = {}) {
   const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  return Boolean(norm) && RANK_SRC_EXT_RE.test(norm) && !RANK_EXCLUDE_RE.test(norm);
+  if (!norm || !RANK_SRC_EXT_RE.test(norm)) return false;
+  if (includeTests) {
+    return !/(?:^|\/)(?:bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)/i.test(norm);
+  }
+  return !RANK_EXCLUDE_RE.test(norm);
 }
 
 export function estimateTokens(text) {
@@ -25,6 +30,11 @@ export function getSeedMatchedTerms(seeds, file) {
   if (!seeds || typeof seeds !== 'object') return [];
   const rec = SEED_TERMS_MAP.get(seeds);
   return rec ? (rec.get(file) || []) : [];
+}
+
+export function getSeedMeta(seeds) {
+  if (!seeds || typeof seeds !== 'object') return null;
+  return SEED_META_MAP.get(seeds) || null;
 }
 
 function pushTermWeight(termMap, term, weight, isCjkGram) {
@@ -130,20 +140,21 @@ function readFileRankMeta(absPath) {
 }
 
 function collectRankCandidateFiles(projectRoot, handle, opts) {
+  const filterFn = (f) => isRankSourceFile(f, { includeTests: Boolean(opts.includeTests) });
   if (Array.isArray(opts.files)) {
-    return opts.files.map((f) => String(f).replace(/\\/g, '/')).filter(isRankSourceFile);
+    return opts.files.map((f) => String(f).replace(/\\/g, '/')).filter(filterFn);
   }
   if (handle) {
     const rows = handle.db.prepare(
       "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
     ).all(handle.project);
-    return rows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter(isRankSourceFile);
+    return rows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter(filterFn);
   }
   if (!projectRoot || !existsSync(projectRoot)) return [];
   const out = [];
   for (const abs of walk(projectRoot, { skipDirs: CK_SKIP_DIRS }).files) {
     const rel = relative(projectRoot, abs).split(sep).join('/');
-    if (isRankSourceFile(rel)) out.push(rel);
+    if (filterFn(rel)) out.push(rel);
   }
   return out.sort();
 }
@@ -158,7 +169,7 @@ function resolveFileRankMeta(projectRoot, file, fileHeaders) {
   return projectRoot ? readFileRankMeta(join(projectRoot, file)) : { header: '', body: '' };
 }
 
-function queryFtsFileRanks(handle, term, fileSet, stableTies) {
+function queryFtsFileRanks(handle, term, fileSet, stableTies, includeTests) {
   const ranks = new Map();
   if (!handle) return ranks;
   const ftsTerm = `"${term.replace(/"/g, '')}"`;
@@ -166,8 +177,9 @@ function queryFtsFileRanks(handle, term, fileSet, stableTies) {
   try {
     // SQLite row IDs can follow index creation order. Equal scores need a stable file key.
     const ties = stableTies ? ', n.file_path ASC' : '';
+    const testClause = includeTests ? '' : " AND n.file_path NOT LIKE 'tests/%'";
     rows = handle.db.prepare(
-      `SELECT n.file_path FROM nodes_fts f JOIN nodes n ON n.id = f.rowid WHERE nodes_fts MATCH ? AND n.project = ? AND n.label != 'Section' AND n.file_path != '' AND n.file_path NOT LIKE 'tests/%' ORDER BY bm25(nodes_fts) ASC${ties} LIMIT 400`
+      `SELECT n.file_path FROM nodes_fts f JOIN nodes n ON n.id = f.rowid WHERE nodes_fts MATCH ? AND n.project = ? AND n.label != 'Section' AND n.file_path != ''${testClause} ORDER BY bm25(nodes_fts) ASC${ties} LIMIT 400`
     ).all(ftsTerm, handle.project);
   } catch {
     return ranks;
@@ -182,36 +194,64 @@ function queryFtsFileRanks(handle, term, fileSet, stableTies) {
   return ranks;
 }
 
-function resolveBodyHitWeight(term, isCjkGram) {
-  if (isCjkGram) return 0;
-  return /^[a-z0-9_]+$/.test(term) ? 0.8 : 0.5;
+function countTermOccurrences(haystack, needle, cap = 64) {
+  if (!haystack || !needle) return 0;
+  let count = 0;
+  let pos = 0;
+  while (count < cap) {
+    const found = haystack.indexOf(needle, pos);
+    if (found < 0) break;
+    count++;
+    pos = found + needle.length;
+  }
+  return count;
 }
 
-function collectSingleTermHits(metaList, ftsRanks, { term, isCjkGram }) {
+function resolveBodyHitWeight(term, isCjkGram) {
+  if (isCjkGram) return 0;
+  return /^[a-z0-9_]+$/.test(term) ? 1.5 : 0.9;
+}
+
+function collectSingleTermHits(metaList, avgBodyLen, ftsRanks, { term, isCjkGram }) {
   const bodyW = resolveBodyHitWeight(term, isCjkGram);
+  const k1 = 1.5;
+  const b = 0.75;
   const hits = [];
   for (const m of metaList) {
-    let s = ftsRanks.get(m.file) || 0;
-    if (m.header.includes(term)) s += 2.5;
-    if (m.lowerPath.includes(term)) s += 2.5;
-    if (bodyW > 0 && m.body.includes(term)) s += bodyW;
+    let s = (ftsRanks.get(m.file) || 0) * 1.8;
+    if (m.header.includes(term)) s += 2.0;
+    if (m.lowerPath.includes(term)) s += 2.4;
+    if (bodyW > 0 && m.body) {
+      const tf = countTermOccurrences(m.body, term);
+      if (tf > 0) {
+        const normTf = (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (m.bodyLen / avgBodyLen)));
+        s += bodyW * normTf;
+      }
+    }
     if (s > 0) hits.push({ file: m.file, s });
   }
   return hits;
 }
 
-function normalizeSeedScores(rawScore, matchedTerms) {
+function normalizeSeedScores(rawScore, matchedTerms, termCount, excludeSet) {
   const out = new Map();
+  const rawByFile = new Map();
   let sum = 0;
+  let maxRaw = 0;
   for (const [file, base] of rawScore) {
     const nTerms = (matchedTerms.get(file) || []).length || 1;
-    const boosted = base * (nTerms ** 1.5);
+    const coverage = 1 + 0.35 * Math.log1p(nTerms);
+    const seenFactor = excludeSet && excludeSet.has(file) ? 0.15 : 1.0;
+    const boosted = base * coverage * seenFactor;
+    if (boosted > maxRaw) maxRaw = boosted;
+    rawByFile.set(file, boosted);
     out.set(file, boosted);
     sum += boosted;
   }
   if (sum <= 0) return new Map();
   for (const [file, val] of out) out.set(file, val / sum);
   SEED_TERMS_MAP.set(out, matchedTerms);
+  SEED_META_MAP.set(out, { maxRaw, rawByFile, termCount });
   return out;
 }
 
@@ -224,18 +264,23 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
   if (totalFiles === 0) return new Map();
 
   const fileSet = new Set(files);
+  const excludeSet = opts.excludeFiles
+    ? new Set([...opts.excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
+    : null;
   const metaList = files.map((file) => {
     const { header, body } = resolveFileRankMeta(projectRoot, file, opts.fileHeaders);
-    return { file, lowerPath: file.toLowerCase(), header, body };
+    return { file, lowerPath: file.toLowerCase(), header, body, bodyLen: Math.max(1, body.length) };
   });
+  const bodyLenSum = metaList.reduce((acc, m) => acc + m.bodyLen, 0);
+  const avgBodyLen = Math.max(1, bodyLenSum / metaList.length);
   const rawScore = new Map();
   const matchedTerms = new Map();
 
   for (const termObj of terms) {
-    const ftsRanks = queryFtsFileRanks(handle, termObj.term, fileSet, opts.stableFtsTies);
-    const hits = collectSingleTermHits(metaList, ftsRanks, termObj);
+    const ftsRanks = queryFtsFileRanks(handle, termObj.term, fileSet, opts.stableFtsTies, Boolean(opts.includeTests));
+    const hits = collectSingleTermHits(metaList, avgBodyLen, ftsRanks, termObj);
     if (hits.length === 0) continue;
-    const idf = Math.log(1 + totalFiles / (1 + hits.length));
+    const idf = Math.log(1 + (totalFiles - hits.length + 0.5) / (hits.length + 0.5));
     for (const h of hits) {
       rawScore.set(h.file, (rawScore.get(h.file) || 0) + h.s * idf * termObj.weight);
       const list = matchedTerms.get(h.file) || [];
@@ -243,5 +288,5 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
       matchedTerms.set(h.file, list);
     }
   }
-  return normalizeSeedScores(rawScore, matchedTerms);
+  return normalizeSeedScores(rawScore, matchedTerms, terms.length, excludeSet);
 }
