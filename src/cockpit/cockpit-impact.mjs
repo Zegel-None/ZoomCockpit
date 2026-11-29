@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { analyzeImpactRadar, cmdImpact, openCbmGraphHandle, parseBudgetOption } from '../core/index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 
@@ -8,12 +9,25 @@ function reference(file, kind, relation, hit) {
   };
 }
 
+function matchesOriginName({ file, path }) {
+  const module = basename(path[0]).replace(/\.[^.]+$/, '').replace(/^_+/, '');
+  const test = basename(file).replace(/\.[^.]+$/, '').replace(/^test_/i, '').replace(/(?:[._-](?:test|spec))$/i, '');
+  return module === test;
+}
+
 function impactRows(impact) {
   const production = impact.affectedProdFiles.map(({ file, hits }) => reference(file, 'production', 'reference', hits[0]));
   const tests = new Map();
   for (const { file, hits } of impact.affectedTests) tests.set(file, reference(file, 'test', 'direct', hits[0]));
-  for (const { file, hops, path } of impact.multiHopTests) {
-    if (!tests.has(file)) tests.set(file, { kind: 'test', file, relation: 'reverse_import', hops, path });
+  const graphTests = impact.multiHopTests.slice().sort((a, b) => a.hops - b.hops
+    || Number(matchesOriginName(b)) - Number(matchesOriginName(a))
+    || Number(Boolean(a.testCall)) - Number(Boolean(b.testCall))
+    || a.file.localeCompare(b.file));
+  for (const { file, hops, path, testCall } of graphTests) {
+    if (!tests.has(file)) tests.set(file, {
+      kind: 'test', file, relation: testCall ? 'test_call_path' : 'reverse_import', hops, path,
+      ...(testCall ? { evidence: { type: 'cbm-call', token: testCall } } : {})
+    });
   }
   for (const { file, hits } of impact.transitiveTests) {
     if (!tests.has(file)) tests.set(file, reference(file, 'test', 'inferred', hits[0]));
@@ -41,7 +55,7 @@ export function cmdCockpitImpact(root, opts = {}) {
   if (targets.length === 0) return cmdImpact(root, opts);
   const budget = budgetOpt.value ?? 4000;
   const handle = openCbmGraphHandle(root, { timeoutMs: 8000 });
-  const impact = analyzeImpactRadar(root, targets, { ...opts, handle });
+  const impact = analyzeImpactRadar(root, targets, { ...opts, handle, includeTestCalls: true });
   if (impact.exitCode !== 0) return { exitCode: impact.exitCode, stderr: impact.error };
   const { results, production, tests } = impactRows(impact);
   const fields = { status: results.length ? 'ok' : 'no_matches', index: handle ? 'available' : 'unavailable', production, tests };

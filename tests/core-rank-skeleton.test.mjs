@@ -10,6 +10,7 @@ import {
   classifyCallEdge,
   formatViewWithBudget,
   isRankSourceFile,
+  irInferMultiHopTests,
   kneedleElbowCount,
   maskCommentsAndStrings,
   personalizedPageRank,
@@ -21,6 +22,41 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const POLYGLOT_ROOT = join(REPO_ROOT, 'bench', 'fixtures', 'polyglot-shop');
 
 describe('ZoomCockpit L1 Core Primitives', () => {
+  it('adds terminal test calls without following production calls as import paths', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`
+        CREATE TABLE nodes (id INTEGER, project TEXT, file_path TEXT, name TEXT);
+        CREATE TABLE edges (project TEXT, source_id INTEGER, target_id INTEGER, type TEXT);
+        INSERT INTO nodes VALUES
+          (1, 'fixture', 'pkg/_codec.py', 'decode'),
+          (2, 'fixture', 'pkg/model.py', 'Response'),
+          (3, 'fixture', 'tests/test_codec.py', 'test_decode'),
+          (4, 'fixture', 'pkg/unrelated.py', 'Wrapper'),
+          (5, 'fixture', 'tests/test_wrapper.py', 'test_wrapper'),
+          (6, 'fixture', 'tests/test_import.py', 'test_import');
+        INSERT INTO edges VALUES
+          ('fixture', 2, 1, 'IMPORTS'),
+          ('fixture', 3, 2, 'CALLS'),
+          ('fixture', 4, 2, 'CALLS'),
+          ('fixture', 5, 4, 'CALLS'),
+          ('fixture', 6, 2, 'IMPORTS'),
+          ('fixture', 6, 2, 'CALLS');
+      `);
+      const root = 'ignored-with-provided-handle';
+      const handle = { project: 'fixture', db };
+      const importOnly = irInferMultiHopTests(root, ['pkg/_codec.py'], { handle });
+      expect(importOnly).toEqual([{ file: 'tests/test_import.py', hops: 2, path: ['pkg/_codec.py', 'pkg/model.py', 'tests/test_import.py'] }]);
+      const extended = irInferMultiHopTests(root, ['pkg/_codec.py'], { handle, includeTestCalls: true });
+      expect(extended).toEqual([
+        { file: 'tests/test_codec.py', hops: 2, path: ['pkg/_codec.py', 'pkg/model.py', 'tests/test_codec.py'], testCall: 'Response' },
+        ...importOnly
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('keeps compact lexical scores stable across equivalent FTS insertion orders', () => {
     const files = ['src/alpha.ts', 'src/zeta.ts'];
     const fileHeaders = new Map(files.map((file) => [file, '']));

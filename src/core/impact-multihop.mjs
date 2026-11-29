@@ -106,13 +106,46 @@ function queryCbmReverseImportAdj(handle) {
   return revAdj;
 }
 
-export function irInferMultiHopTests(projectRoot, seedFiles, { maxHops = 3, handle = undefined } = {}) {
+function appendTerminalTestCalls(handle, reverse) {
+  const evidence = new Map();
+  const rows = handle.db.prepare(`
+    SELECT s.file_path AS src, t.file_path AS dst, t.name AS symbol, COUNT(DISTINCT s.id) AS frequency
+    FROM edges e JOIN nodes s ON s.id = e.source_id JOIN nodes t ON t.id = e.target_id
+    WHERE e.type = 'CALLS' AND e.project = ? AND s.project = ? AND t.project = ?
+      AND s.file_path != '' AND t.file_path != '' AND s.file_path != t.file_path
+    GROUP BY s.file_path, t.file_path, t.name
+    ORDER BY src, dst, frequency DESC, symbol
+  `).all(handle.project, handle.project, handle.project);
+  for (const row of rows) {
+    const test = normalizeImpactRelPath(row.src);
+    const production = normalizeImpactRelPath(row.dst);
+    if (!test || !production || !row.symbol || !IR_TEST_RE.test(test) || IR_TEST_RE.test(production)
+        || IR_EXCLUDE_PREFIX_RE.test(test) || IR_EXCLUDE_PREFIX_RE.test(production)) continue;
+    const importers = reverse.get(production) ?? [];
+    if (importers.includes(test)) continue;
+    importers.push(test);
+    reverse.set(production, importers);
+    evidence.set(JSON.stringify([production, test]), row.symbol);
+  }
+  return evidence;
+}
+
+export function irInferMultiHopTests(projectRoot, seedFiles, { maxHops = 3, handle = undefined, includeTestCalls = false } = {}) {
   const seeds = sortedUniqueSeedFiles(seedFiles);
   if (seeds.length === 0 || !(Number.isFinite(maxHops) && maxHops >= 1)) return [];
   const h = handle !== undefined ? handle : openCbmGraphHandle(projectRoot);
   if (!h || !h.db || !h.project) return [];
   const revAdj = queryCbmReverseImportAdj(h);
-  return collectMultiHopTestsFromReverseAdj(revAdj, seeds, maxHops);
+  let evidence;
+  if (includeTestCalls) {
+    try { evidence = appendTerminalTestCalls(h, revAdj); } catch { /* retain import results if CALLS are unavailable */ }
+  }
+  const tests = collectMultiHopTestsFromReverseAdj(revAdj, seeds, maxHops);
+  if (!evidence) return tests;
+  return tests.map((test) => {
+    const call = evidence?.get(JSON.stringify([test.path.at(-2), test.file]));
+    return call ? { ...test, testCall: call } : test;
+  });
 }
 
 export function formatMultiHopSectionLines(multiHopTests, secNum) {

@@ -254,7 +254,7 @@ export function analyzeImpactRadar(projectRoot, rawTargets = [], opts = {}) {
 
   const directTestSet = new Set(affectedTests.map((t) => t.file));
   const transitiveTests = irInferTransitiveTests(candidates, affectedProdFiles, directTestSet);
-  const rawMultiHop = irInferMultiHopTests(root, selfFiles, { maxHops: 3, handle: opts.handle });
+  const rawMultiHop = irInferMultiHopTests(root, selfFiles, { maxHops: 3, handle: opts.handle, includeTestCalls: opts.includeTestCalls });
   const multiHopTests = rawMultiHop.filter((t) => !(t.hops === 1 && directTestSet.has(t.file)));
   const affectedAdrs = typeof opts?.adrScanner === 'function'
     ? opts.adrScanner(root, selfFiles, affectedProdFiles, new Set([...selfContracts, ...crossContractSet]))
