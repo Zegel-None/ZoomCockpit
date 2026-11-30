@@ -28,35 +28,54 @@ In long-running repositories after multiple context compactions—or when onboar
 
 ---
 
-## Public Benchmark Results (v2.0.0) & Zero-Model Peer Rankings
+## Public Benchmark Results (v2.0.0 · offline · zero-model)
 
-> **Evaluation protocol**: Every score below was measured **100% locally with 0 LLM calls, 0 vector DBs, and 0 paid APIs** across four public third-party benchmarks. Peer rankings compare strictly against **same-category zero-model local tools** (neural embedding models, paid cloud rerankers, and multi-turn LLM agents are excluded from zero-model peer rank).
+> **Protocol**: every number below was produced by scripts in this repository (`public-benchmarks/`).
+> **Nothing here has been submitted to any official leaderboard, and no ranking is claimed.**
+> Method: `node bin/zoom-cockpit.mjs locate --compact --k 10 --budget 4000 "<issue text>"` with all-default parameters; zero LLM calls, zero vector databases, zero paid APIs.
+> Each benchmark is paired with a **same-questions, same-gold plain BM25 control** (`k1=1.5, b=0.75`) plus an identifier-split variant — we report against the stronger one.
 
-### 1. Four Public Benchmarks: v1.2.0 → v2.0.0
+### 1. SWE-bench Lite localization (274 tasks, directly comparable to published papers)
 
-| Public Benchmark | Core Metrics | v1.2.0 (`8d7193c`) | **v2.0.0** | Delta | Zero-Model Peer Rank |
-|---|---|---:|---:|---:|---|
-| **[RepoQA](https://github.com/evalplus/repoqa)** (60 repos / 600 needles, 6 languages)<br>Functional code search + skeleton savings | `R@1`<br>`R@10`<br>`MRR`<br>Skeleton token savings | 22.8%<br>72.2%<br>0.370<br>-85.3% | **37.5%**<br>**77.7%**<br>**0.503**<br>**-85.3%** | **+14.7pp**<br>**+5.5pp**<br>**+0.132**<br>Maintained | **#1 / 3**<br>Beats `grep+BM25` (`0.488`) and raw `codebase-memory-mcp` (`0.327`) on all 5 metrics |
-| **[Loc-Bench](https://github.com/gersteinlab/LocAgent)** (46 real Python repos)<br>Real bug / security / perf / feature issue localization | File `Acc@1`<br>File `Acc@3`<br>File `Acc@10`<br>Function `Acc@5` | 4.4%<br>28.3%<br>50.0%<br>2.2% | **23.9%**<br>**39.1%**<br>**52.2%**<br>**8.7%** | **5.5×**<br>**+10.9pp**<br>**+2.2pp**<br>**4.0×** | **#1 / 2 (local head-to-head)**<br>Far ahead of raw `codebase-memory-mcp` (File `Acc@1` `8.7%`) |
-| **[Agent Retrieval Bench (ARB v2)](https://github.com/eyuansu62/agent-retrieval-bench)** (427 tasks, 25 repos, 6 langs)<br>`code2test`, `edit2ripple`, `trace2code`, `comment2context` | Overall `Recall@20`<br>`BCY@8k`<br>`MRR`<br>— `code2test` `R@20`<br>— `edit2ripple` `R@20`<br>— `trace2code` `R@20` | 37.6%<br>29.2%<br>0.214<br>0.0%<br>29.3%<br>95.5% | **50.1%**<br>**33.1%**<br>**0.210**<br>**33.8%**<br>**42.7%**<br>**94.7%** | **+12.5pp**<br>**+3.9pp**<br>-0.004<br>**+33.8pp**<br>**+13.4pp**<br>-0.8pp | **#2 / 7**<br>Beats `Lexical`, `BM25`, and all 3 zero-model `CodeNib` retrievers; 1 spot behind `RepoMap` |
-| **[SERBench](https://github.com/LordTARN1SHED/SERBench)** (Cal500, 500 agent states)<br>State-conditioned missing evidence recovery | `required_novelty@8`<br>`group_recall@8`<br>`role_coverage@8`<br>`necessity_weighted@8`<br>`mss_complete@8` | 26.4%<br>17.5%<br>20.4%<br>17.2%<br>10.4% | **31.0%**<br>**20.7%**<br>**24.4%**<br>**20.4%**<br>**11.8%** | **+4.6pp**<br>**+3.2pp**<br>**+4.0pp**<br>**+3.2pp**<br>**+1.4pp** | **#1 on 4 of 5 `@8` metrics**<br>Beats official `BM25` and state-masked `BM25` (`MSS@8` within `0.8pp`) |
+| Method | File@1 | File@3 | File@5 | File@10 |
+|---|---:|---:|---:|---:|
+| **ZoomCockpit `locate`** | 34.67 | 53.28 | 58.03 | 68.25 |
+| Plain BM25 (naive tokenizer) | 33.21 | 53.28 | 60.95 | 68.61 |
+| Plain BM25 (identifier-split) | **37.59** | **55.84** | **62.04** | **69.34** |
 
-### 2. ARB v2 Zero-Model Local Tools Leaderboard (345 Positive Samples)
+**Verdict: 2.9–4.0pp below the strongest lexical baseline at every k.** Per-repo @1: scikit-learn 45.5%, sphinx 43.8%, django 38.2%, sympy 31.8%, matplotlib 13.6%, pydata/xarray 0%.
 
-| Peer Rank | Tool (100% Zero-Model, Offline) | `Recall@20` | `BCY@8k` | `MRR` | Notes |
-|---:|---|---:|---:|---:|---|
-| 1 | RepoMap (ARB Aider-style baseline) | **63.3%** | **37.9%** | **0.216** | File-ranking baseline only (no MCP cockpit, skeleton zoom, or session memory) |
-| **2** | **ZoomCockpit v2.0 (this project)** | **50.1%** | **33.1%** | **0.210** | **Full MCP cockpit**; MRR nearly tied with #1 (includes 26 mega-repo timeouts scored as 0) |
-| 3 | Lexical (ARB baseline) | 49.4% | 26.5% | 0.157 | Beaten across all 3 metrics by v2.0 |
-| 4 | CodeNib Zoekt (static index) | 44.0% | 25.7% | 0.161 | Beaten across all 3 metrics by v2.0 |
-| 5 | BM25 (ARB baseline) | 44.5% | 20.5% | 0.152 | Beaten across all 3 metrics by v2.0 |
-| 6 | CodeNib BM25 | 38.9% | 16.6% | 0.121 | Outperformed by v2.0 |
-| 7 | CodeNib graph expansion | 35.0% | 16.6% | 0.120 | Same static-graph class; v2.0 leads by +15.1pp and builds orders of magnitude faster |
+### 2. Multi-SWE-bench derived localization (9 languages, 281 tasks)
 
-### 3. Known Limitations & v2.1 Roadmap
-- **Mega-repo cold-index cap**: Adding a 20s hard timeout on cold graph builds to drop cleanly into `rg` + lightweight edges (eliminating the 26 timeouts on `transformers` / `spring-boot`).
-- **Body-text BM25 & explicit source↔test edges**: Expanding default zero-model ranking with lightweight 20KB body-text BM25 and bidirectional `source ↔ test` links to improve natural-language issue search (Loc-Bench) and target #1 zero-model rank on ARB.
-- **Optional Zero-Vector-DB Reranker mode**: Default-OFF HTTP `/rerank` adapter (local Top-50 shortlist → local GPU or cloud `/rerank` endpoint) with 4s timeout and silent fallback to default mode.
+| Method | File@1 | File@5 | File@10 |
+|---|---:|---:|---:|
+| **ZoomCockpit `locate`** | **24.2** | **47.7** | **61.6** |
+| Plain BM25 (identifier-split, same 25/language subset) | 17.6 | 40.5 | 49.8 |
+
+**This is the only setting where we consistently win**: @5 +4.8pp, @10 +7.5pp; an independent re-draw of 300 tasks with a different seed points the same way (+3.7pp / +6.7pp).
+**Protocol**: gold is derived from `fix_patch`. This is **not an official leaderboard** (the official track only accepts Docker end-to-end runs); 22/281 tasks have more than 5 gold files, so an any-gold figure is reported as well.
+
+### 3. RepoBench-R retrieval subtask (3 × 2000 rows, candidates > 10)
+
+| Method | File@1 | File@5 | File@10 |
+|---|---:|---:|---:|
+| ZoomCockpit | 14.0 | 44.1 | 66.5 |
+| Plain BM25 | 14.0 | 49.3 | 80.3 |
+| Plain BM25 (identifier-split) | **16.0** | **50.5** | **78.4** |
+
+**Verdict: we lose on all three.** The candidate set has a median of 5 files (trivial top-5 coverage 57%) and the reconstructed snippet tree has no real dependency graph, so this is **not a selling point**.
+
+### 4. Earlier self-run numbers (delisted)
+
+The earlier RepoQA / Loc-Bench / ARB v2 / SERBench numbers came from an independent pre-v2.0 harness whose controls were this repository's own FTS/lexical implementations, **never cross-checked against an external implementation**. They are no longer listed or ranked here; raw results and protocol remain in `bench/METHODOLOGY.md`.
+
+### 5. Known limitations and the v2.1 plan
+
+- **Hub files win on large repos**: among the 115 SWE-bench Lite tasks we miss in top-5, 78.3% have a gold file *smaller* than the file we ranked first.
+- **Function-level localization is weak**: @5 21.5% vs 31.8% for plain BM25 on the same tasks (the current implementation merely re-ranks symbols inside the top-5 files).
+- **Snippet-level retrieval is below BM25**: see section 3.
+- **Cold indexing times out on mega-repos**: historically cost 26/427 ARB tasks a zero.
+- **v2.1 plan**: identifier-split lexical layer → RRF multi-channel fusion → dual-distance seeds with a cap on graph-only candidates → confidence gating. Each change must be validated on the same harness against the strongest baseline.
 
 ---
 
