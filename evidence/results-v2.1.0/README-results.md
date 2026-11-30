@@ -160,3 +160,23 @@
 | **Commons 8 科目合并** | **732** | **63.0** | **78.1** | **82.1** | **77.7 / 91.8 / 94.7** |
 
 仍未拿到：CRYPTO（Commons 第 10 个）、JBoss 2 个、Spring 2 个——SourceForge 对这些路径返回项目页而非文件，需人工在文件列表里点。
+
+## 追加：Bench4BL Commons 全量（10 科目，2026-11-30 22:42）
+
+| 科目 | bugs | 映射 |
+|---|---:|---:|
+| CODEC | 42 | 22 |
+| COLLECTIONS | 92 | 73 |
+| COMPRESS | 113 | 89 |
+| CONFIGURATION | 133 | 108 |
+| CRYPTO | 8 | 7 |
+| CSV | 14 | 14 |
+| IO | 91 | 79 |
+| LANG | 217 | 159 |
+| MATH | 245 | 211 |
+| WEAVER | 2 | 2 |
+| **合计** | **957** | **764** |
+
+**Commons 全量 736 题**（去重后计分口径）：all-gold @1 **62.9**｜@5 **78.0**｜@10 **82.1**；any-gold 77.9 / 91.8 / 94.7。
+
+未拿到：JBoss（ENTESB/JBMETA）、Spring（AMQP/LDAP）——浏览器连续多文件下载被 Chrome 的「允许多个文件」策略拦住，5 个任务停在 `.crdownload`，需人工放行一次。
