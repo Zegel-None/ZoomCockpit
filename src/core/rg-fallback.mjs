@@ -1,6 +1,9 @@
-// 超大仓或 CBM 不可用时的 ripgrep (rg) 秒级粗筛与 Okapi BM25 降级检索内核（<= 120 行）
+// 超大仓或 CBM 不可用时的 ripgrep (rg) / 纯 Node 目录遍历秒级粗筛与 BM25 降级检索内核（<= 120 行）
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { relative, sep } from 'node:path';
+import { walk } from '../shared/fs-walk.mjs';
+import { CK_SKIP_DIRS } from './cockpit-cache.mjs';
 import { isRankSourceFile, scoreSeeds, tokenizeRankQuery } from './cbm-rank-terms.mjs';
 
 let RG_BIN_CACHE;
@@ -17,13 +20,23 @@ export function resolveRgBinary() {
   return RG_BIN_CACHE;
 }
 
-export function searchWithRgFallback(projectRoot, query, opts = {}) {
-  const rgBin = opts.rgBin !== undefined ? opts.rgBin : resolveRgBinary();
-  if (!rgBin || !projectRoot || !existsSync(projectRoot)) return null;
+function isRgFallbackDisabled(opts) {
+  if (opts.rgBin === null) return true;
+  return process.env.COCKPIT_RG_BIN === 'disabled';
+}
 
-  const terms = tokenizeRankQuery(query).filter((t) => !t.isCjkGram).slice(0, 12);
-  if (terms.length === 0) return { available: true, files: [], seeds: new Map(), total: 0, topSlice: [] };
+function collectNodeWalkCandidates(projectRoot, includeTests, maxFiles) {
+  const out = [];
+  for (const abs of walk(projectRoot, { skipDirs: CK_SKIP_DIRS }).files) {
+    const rel = relative(projectRoot, abs).split(sep).join('/');
+    if (!isRankSourceFile(rel, { includeTests })) continue;
+    out.push(rel);
+    if (out.length >= maxFiles) break;
+  }
+  return out.sort();
+}
 
+function collectRgCandidates(rgBin, projectRoot, terms, includeTests, opts) {
   const args = ['--files-with-matches', '--ignore-case', '--fixed-strings', '--no-messages', '--color', 'never'];
   for (const t of terms) args.push('-e', t.term);
   args.push('.');
@@ -41,17 +54,41 @@ export function searchWithRgFallback(projectRoot, query, opts = {}) {
     .split(/\r?\n/)
     .map((line) => line.trim().replace(/\\/g, '/').replace(/^\.\//, ''))
     .filter(Boolean);
+  return rawFiles
+    .filter((f) => isRankSourceFile(f, { includeTests }))
+    .slice(0, opts.maxCandidates ?? 600);
+}
+
+export function searchWithRgFallback(projectRoot, query, opts = {}) {
+  if (!projectRoot || !existsSync(projectRoot)) return null;
+  if (isRgFallbackDisabled(opts)) return null;
+
+  const terms = tokenizeRankQuery(query).filter((t) => !t.isCjkGram).slice(0, 16);
+  if (terms.length === 0) return { available: true, engine: 'none', files: [], seeds: new Map(), total: 0, topSlice: [] };
 
   const includeTests = Boolean(opts.includeTests);
-  const filtered = rawFiles.filter((f) => isRankSourceFile(f, { includeTests }));
-  const candidates = filtered.slice(0, opts.maxCandidates ?? 300);
-  if (candidates.length === 0) return { available: true, files: [], seeds: new Map(), total: 0, topSlice: [] };
+  const rgBin = opts.rgBin !== undefined ? opts.rgBin : resolveRgBinary();
+  let engine = 'node_walk';
+  let candidates = null;
+
+  if (rgBin) {
+    candidates = collectRgCandidates(rgBin, projectRoot, terms, includeTests, opts);
+    if (candidates !== null) engine = 'rg';
+  }
+  if (candidates === null) {
+    candidates = collectNodeWalkCandidates(projectRoot, includeTests, opts.maxNodeWalkFiles ?? 4000);
+    engine = 'node_walk';
+  }
+  if (candidates.length === 0) {
+    return { available: true, engine, files: [], seeds: new Map(), total: 0, topSlice: [] };
+  }
 
   const seeds = scoreSeeds(projectRoot, query, {
     handle: null,
     files: candidates,
-    includeTests: Boolean(opts.includeTests),
-    excludeFiles: opts.excludeFiles
+    includeTests,
+    excludeFiles: opts.excludeFiles,
+    intent: opts.intent || 'explore'
   });
   const ranked = [...seeds.entries()]
     .filter(([, score]) => score > 0)
@@ -61,6 +98,7 @@ export function searchWithRgFallback(projectRoot, query, opts = {}) {
   const k = opts.k ?? 15;
   return {
     available: true,
+    engine,
     files: candidates,
     seeds,
     total: ranked.length,

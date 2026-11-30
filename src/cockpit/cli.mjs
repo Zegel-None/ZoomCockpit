@@ -2,12 +2,13 @@
 import { resolve } from 'node:path';
 import { createGenericCockpitAdapter } from './adapter-protocol.mjs';
 import { cmdBrief, cmdZoom } from './cockpit-commands.mjs';
-import { cmdLocate } from './cockpit-locate.mjs';
+import { cmdLocate, cmdLocateAsync } from './cockpit-locate.mjs';
 import { cmdCockpitImpact } from './cockpit-impact.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
+import { resolveRerankerConfig } from '../core/index.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests', 'with-symbols']);
+const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests', 'with-symbols', 'rerank', 'no-rerank']);
 
 export const STANDALONE_HELP = [
   'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
@@ -54,6 +55,33 @@ function buildStandaloneAdapter(adapterOpt) {
   return createGenericCockpitAdapter({ cliPrefix });
 }
 
+function buildLocateOpts(flags, pos, adapter) {
+  const excludeSeen = typeof flags['exclude-seen'] === 'string'
+    ? flags['exclude-seen'].split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const changed = typeof flags.changed === 'string'
+    ? flags.changed.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const rerank = flags['no-rerank'] ? false : (flags.rerank ? true : undefined);
+  return {
+    adapter,
+    query: pos.slice(1).join(' '),
+    budget: flags.budget,
+    k: flags.k,
+    json: Boolean(flags.json),
+    compact: Boolean(flags.compact),
+    anchor: flags.anchor,
+    anchorMode: typeof flags['anchor-mode'] === 'string' ? flags['anchor-mode'] : undefined,
+    intent: typeof flags.intent === 'string' ? flags.intent : undefined,
+    changed,
+    excludeSeen,
+    includeTests: Boolean(flags['include-tests']),
+    withSymbols: Boolean(flags['with-symbols']),
+    rerank,
+    rerankTop: flags['rerank-top']
+  };
+}
+
 export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraOpts = {}) {
   const { flags, pos } = parseStandaloneArgs(argv);
   if (flags.help && pos[0] !== 'mcp') return { exitCode: 0, stdout: STANDALONE_HELP };
@@ -71,27 +99,7 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
     });
   }
   if (cmd === 'locate') {
-    const excludeSeen = typeof flags['exclude-seen'] === 'string'
-      ? flags['exclude-seen'].split(',').map((s) => s.trim()).filter(Boolean)
-      : undefined;
-    const changed = typeof flags.changed === 'string'
-      ? flags.changed.split(',').map((s) => s.trim()).filter(Boolean)
-      : undefined;
-    return cmdLocate(root, {
-      adapter,
-      query: pos.slice(1).join(' '),
-      budget: flags.budget,
-      k: flags.k,
-      json: Boolean(flags.json),
-      compact: Boolean(flags.compact),
-      anchor: flags.anchor,
-      anchorMode: typeof flags['anchor-mode'] === 'string' ? flags['anchor-mode'] : undefined,
-      intent: typeof flags.intent === 'string' ? flags.intent : undefined,
-      changed,
-      excludeSeen,
-      includeTests: Boolean(flags['include-tests']),
-      withSymbols: Boolean(flags['with-symbols'])
-    });
+    return cmdLocate(root, buildLocateOpts(flags, pos, adapter));
   }
   if (cmd === 'zoom') {
     return cmdZoom(root, {
@@ -122,6 +130,19 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
   return { exitCode: 3, stderr: `未知命令：${cmd}\n\n${STANDALONE_HELP}` };
 }
 
+export function dispatchCockpitCommandAsync(argv, defaultRoot = process.cwd(), extraOpts = {}) {
+  const { flags, pos } = parseStandaloneArgs(argv);
+  if (pos[0] === 'locate' && !flags.help) {
+    const adapter = buildStandaloneAdapter(extraOpts.adapter);
+    const locateOpts = buildLocateOpts(flags, pos, adapter);
+    if (resolveRerankerConfig(locateOpts).enabled) {
+      const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
+      return cmdLocateAsync(root, locateOpts);
+    }
+  }
+  return dispatchCockpitCommand(argv, defaultRoot, extraOpts);
+}
+
 export async function runCliMain(argv = process.argv.slice(2)) {
   const { flags, pos } = parseStandaloneArgs(argv);
   const root = resolve(typeof flags.root === 'string' ? flags.root : process.cwd());
@@ -139,10 +160,10 @@ export async function runCliMain(argv = process.argv.slice(2)) {
       toolPrefix: adapter.mcpToolPrefix,
       brandName: adapter.brandName,
       requireRoot: Boolean(flags['require-root']),
-      dispatchCommand: (subArgv, r) => dispatchCockpitCommand(subArgv, r, { adapter })
+      dispatchCommand: (subArgv, r) => dispatchCockpitCommandAsync(subArgv, r, { adapter })
     });
   }
-  const res = dispatchCockpitCommand(argv, process.cwd());
+  const res = await dispatchCockpitCommandAsync(argv, process.cwd());
   if (res.stdout) process.stdout.write(`${res.stdout}\n`);
   if (res.stderr) process.stderr.write(`${res.stderr}\n`);
   return res.exitCode ?? 0;
