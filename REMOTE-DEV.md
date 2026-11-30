@@ -127,3 +127,6 @@ Python 脚本本身跨平台，换 Linux 时只需改路径常量；PowerShell �
 | 怎么复现 | `evidence/REPRODUCE.md` |
 | 下一步改什么 | `evidence/06-提升方向-外部借鉴-2026-11-30.md` |
 | 历史施工蓝图（v2 架构 / v2.1 双档） | `docs/planning/01–04` |
+| 竞品与论文调研 | `docs/research/07-cockpit-products/` |
+| 第三方参考实现（Aider RepoMap） | `docs/reference/aider-repomap.py` |
+| 早期交接与优化说明（历史存档） | `docs/history/` |
