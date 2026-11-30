@@ -74,7 +74,8 @@ evidence/
 | CBM 二进制 | `%USERPROFILE%\.cache\zoom-cockpit\bin\codebase-memory-mcp.exe` | `node bin/zoom-cockpit.mjs setup` 生成 |
 | 快照根 | `D:\...\.zc-swe-lite-repos`、`D:\...\.zc-multiswe\_snap` | 首次跑会自动下载（约 8 GB + 6 GB） |
 
-`make-report.py` 里的 `COCKPIT` 常量也指向被测仓库，替换即可。
+`make-report.py` 接受 `--cockpit <路径>`（默认取本目录的父目录，即仓库根）与 `--head <sha>`
+（把报告头部钉在跑批时的提交上，例如 `--head 473b99b`；不加则取当前 HEAD）。
 
 ---
 
