@@ -79,6 +79,15 @@ function cbmCloseStaleHandlesForRoot(root) {
   }
 }
 
+export function resolveLocateCbmTimeoutMs() {
+  const raw = process.env.COCKPIT_CBM_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 20000;
+  const low = String(raw).trim().toLowerCase();
+  if (low === 'infinity' || low === 'none' || low === 'off') return Infinity;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20000;
+}
+
 function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   cbmCloseStaleHandlesForRoot(root);
   mkdirSync(slotDir, { recursive: true });
@@ -89,7 +98,8 @@ function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
     return remaining > 0 ? spawnSync(bin, cliArgs, { ...opts, timeout: Math.min(60000, remaining) }) : null;
   };
   let r = index();
-  if (r && (r.error || r.status !== 0) && process.platform === 'win32' && deadline - performance.now() > 150) {
+  const timedOut = Boolean(r?.error && r.error.code === 'ETIMEDOUT');
+  if (r && !timedOut && (r.error || r.status !== 0) && process.platform === 'win32' && deadline - performance.now() > 500) {
     Atomics.wait(CBM_WAIT_SLICE, 0, 0, 150);
     r = index();
   }

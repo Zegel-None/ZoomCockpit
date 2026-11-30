@@ -2,7 +2,8 @@
 import { applyExportTruthToSymbols, isPhantomHubTarget, readExportTruth } from './cbm-export-truth.mjs';
 import { buildCallEdgeTrustContext, classifyCallEdge } from './cbm-edge-trust.mjs';
 import { openCbmGraphHandle } from './cockpit-cbm.mjs';
-import { estimateTokens, getSeedMatchedTerms, isRankSourceFile, scoreSeeds } from './cbm-rank-terms.mjs';
+import { estimateTokens, getSeedMatchedTerms, getSeedMeta, isRankSourceFile, scoreSeeds } from './cbm-rank-terms.mjs';
+import { buildSourceTestEdges } from './repomap-lite.mjs';
 
 export { estimateTokens, scoreSeeds };
 
@@ -73,11 +74,11 @@ function collectEdgeWeight(root, row, trustCtx) {
   return base;
 }
 
-function buildRankGraphFromHandle(h) {
+function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
   const fileRows = h.db.prepare(
     "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
   ).all(h.project);
-  const files = fileRows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter(isRankSourceFile);
+  const files = fileRows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter((f) => isRankSourceFile(f, { includeTests }));
   const idx = new Map(files.map((f, i) => [f, i]));
   const rawOut = files.map(() => new Map());
   const inDeg = new Float64Array(files.length);
@@ -100,17 +101,25 @@ function buildRankGraphFromHandle(h) {
     inDeg[v] += 1;
     inDeg[u] += 0.5;
   }
+  if (includeTests) {
+    for (const e of buildSourceTestEdges(files)) {
+      recordEdge(rawOut, viaSources, e.u, e.v, e.weight, e.type, true);
+      recordEdge(rawOut, viaSources, e.v, e.u, e.weight, e.type, true);
+      inDeg[e.v] += 0.5;
+      inDeg[e.u] += 0.5;
+    }
+  }
   return { files, idx, out: buildNormalizedAdjacency(rawOut, inDeg), viaSources };
 }
 
-export function loadRankGraph(projectRoot, { handle } = {}) {
-  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
+export function loadRankGraph(projectRoot, { handle, includeTests = false, timeoutMs } = {}) {
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot, timeoutMs !== undefined ? { timeoutMs } : {}) : handle;
   if (!h) return null;
-  const cacheKey = `${h.root}|${h.fp}`;
+  const cacheKey = `${h.root}|${h.fp}|${includeTests ? 't' : 'p'}`;
   const cached = RANK_GRAPH_CACHE.get(cacheKey);
   if (cached) return cached;
 
-  const graph = buildRankGraphFromHandle(h);
+  const graph = buildRankGraphFromHandle(h, { includeTests });
   if (RANK_GRAPH_CACHE.size >= RANK_GRAPH_CACHE_MAX) {
     const oldest = RANK_GRAPH_CACHE.keys().next().value;
     if (oldest !== undefined) RANK_GRAPH_CACHE.delete(oldest);
@@ -283,6 +292,176 @@ export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, dire
     }))
   ];
   return { total: merged.length, topSlice: merged.slice(0, k) };
+}
+
+function buildFocusedPprSeeds(lexicalList, symbolList) {
+  const map = new Map();
+  for (const item of lexicalList.slice(0, 20)) {
+    if (item.score > 0) map.set(item.file, (map.get(item.file) || 0) + item.score);
+  }
+  for (const item of symbolList.slice(0, 10)) {
+    if (item.score > 0) map.set(item.file, (map.get(item.file) || 0) + item.score * 0.65);
+  }
+  return map;
+}
+
+function hasExplicitSignalMatch(topFiles, signals) {
+  if (!signals) return false;
+  const targets = [...(signals.explicitPaths || []), ...(signals.stackFiles || [])];
+  if (targets.length === 0) return false;
+  for (const f of topFiles) {
+    const low = f.toLowerCase();
+    for (const p of targets) {
+      if (low === p || low.endsWith(`/${p}`)) return true;
+    }
+  }
+  return false;
+}
+
+function selectRrfTopSlice(scored, k, pureGraphCap) {
+  const out = [];
+  const deferredPureGraph = [];
+  let pureGraphUsed = 0;
+  for (const item of scored) {
+    if (item.zone === 'graph') {
+      if (pureGraphUsed < pureGraphCap) {
+        out.push(item);
+        pureGraphUsed++;
+      } else {
+        deferredPureGraph.push(item);
+      }
+    } else {
+      out.push(item);
+    }
+    if (out.length >= k) break;
+  }
+  if (out.length < k && deferredPureGraph.length > 0) {
+    for (const item of deferredPureGraph) {
+      out.push(item);
+      if (out.length >= k) break;
+    }
+  }
+  return out.slice(0, k);
+}
+
+// 3-Way Reciprocal Rank Fusion (Lexical BM25 x Graph PPR x Exact Symbol/FTS) with confidence gating and pure-graph hub cap.
+export function rankCandidatesRrf(graph, {
+  seeds = null,
+  lexicalRanked = null,
+  symbolRanked = null,
+  signals = null,
+  intent = 'explore',
+  alpha = 0.65,
+  k = 15,
+  rrfK = 30,
+  excludeFiles = null,
+  maxPureGraph = undefined
+} = {}) {
+  const seedMeta = seeds ? getSeedMeta(seeds) : null;
+  const lexList = Array.isArray(lexicalRanked)
+    ? lexicalRanked
+    : (seedMeta?.ranked || (seeds instanceof Map
+      ? [...seeds.entries()]
+          .filter(([, score]) => score > 0)
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([file, score]) => ({ file, score, rawScore: seedMeta?.rawByFile?.get(file) ?? score }))
+      : []));
+  const symList = Array.isArray(symbolRanked) ? symbolRanked : [];
+  if (lexList.length === 0 && symList.length === 0) return { total: 0, topSlice: [] };
+
+  const lexicalRank = new Map();
+  const lexicalRaw = new Map();
+  for (let i = 0; i < lexList.length; i++) {
+    lexicalRank.set(lexList[i].file, i + 1);
+    lexicalRaw.set(lexList[i].file, lexList[i].rawScore ?? lexList[i].score ?? 0);
+  }
+  const symbolRank = new Map();
+  const symbolRaw = new Map();
+  for (let i = 0; i < symList.length; i++) {
+    symbolRank.set(symList[i].file, i + 1);
+    symbolRaw.set(symList[i].file, symList[i].rawScore ?? symList[i].score ?? 0);
+  }
+
+  const graphRank = new Map();
+  const pprScores = new Map();
+  if (graph && graph.files?.length > 0) {
+    const pprSeeds = buildFocusedPprSeeds(lexList, symList);
+    const vec = personalizedPageRank(graph, pprSeeds, { alpha });
+    const gList = [];
+    for (let i = 0; i < graph.files.length; i++) {
+      if (vec[i] > 0) {
+        gList.push({ file: graph.files[i], score: vec[i] });
+        pprScores.set(graph.files[i], vec[i]);
+      }
+    }
+    gList.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+    for (let i = 0; i < gList.length; i++) graphRank.set(gList[i].file, i + 1);
+  }
+
+  const top1Raw = lexList[0]?.rawScore ?? lexList[0]?.score ?? 0;
+  const top4Raw = lexList[3]?.rawScore ?? lexList[3]?.score ?? 0;
+  const topSymRaw = symList[0]?.rawScore ?? symList[0]?.score ?? 0;
+  const explicitHit = hasExplicitSignalMatch(lexList.slice(0, 2).map((x) => x.file), signals || seedMeta?.signals);
+  const highConfidenceLexical = (intent !== 'impact' && intent !== 'test')
+    && (explicitHit || (lexList.length >= 4 && top4Raw > 0 && top1Raw >= top4Raw * 1.85));
+
+  const hasSym = symbolRank.size > 0;
+  const hasGraph = graphRank.size > 0;
+  let wLex = 0.50;
+  let wGraph = 0.36;
+  let wSym = 0.14;
+  if (!hasGraph && !hasSym) {
+    wLex = 1.0; wGraph = 0; wSym = 0;
+  } else if (!hasGraph) {
+    wLex = 0.72; wGraph = 0; wSym = 0.28;
+  } else if (!hasSym) {
+    wLex = highConfidenceLexical ? 0.66 : 0.54;
+    wGraph = highConfidenceLexical ? 0.34 : 0.46;
+    wSym = 0;
+  } else if (highConfidenceLexical) {
+    wLex = 0.58; wGraph = 0.28; wSym = 0.14;
+  } else {
+    wLex = 0.44; wGraph = 0.42; wSym = 0.14;
+  }
+
+  const excludeSet = excludeFiles
+    ? new Set([...excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
+    : null;
+  const allFiles = new Set([...lexicalRank.keys(), ...graphRank.keys(), ...symbolRank.keys()]);
+  const pureGraphPenaltyDelta = highConfidenceLexical ? 2 : 1;
+  const lexFloor = top1Raw > 0 ? top1Raw * 0.25 : 0;
+  const symFloor = topSymRaw > 0 ? topSymRaw * 0.25 : 0;
+  const scored = [];
+  for (const file of allFiles) {
+    const rLex = lexicalRank.get(file);
+    const rGraph = graphRank.get(file);
+    const rSym = symbolRank.get(file);
+    const isPureGraph = !rLex && !rSym && Boolean(rGraph);
+    let score = 0;
+    if (rLex) {
+      const lRaw = lexicalRaw.get(file) || 0;
+      const lexStrength = lexFloor > 0 ? Math.min(1, lRaw / lexFloor) : 1;
+      score += (wLex * lexStrength) / (rrfK + rLex);
+    }
+    if (rGraph) score += wGraph / (rrfK + (isPureGraph ? rGraph + pureGraphPenaltyDelta : rGraph));
+    if (rSym) {
+      const sRaw = symbolRaw.get(file) || 0;
+      const symStrength = symFloor > 0 ? Math.min(1, sRaw / symFloor) : 1;
+      score += (wSym * symStrength) / (rrfK + rSym);
+    }
+    if (excludeSet && excludeSet.has(file)) score *= 0.15;
+    if (score <= 0) continue;
+    scored.push({
+      file,
+      score,
+      zone: isPureGraph ? 'graph' : 'direct',
+      ppr: pprScores.get(file) || 0
+    });
+  }
+  scored.sort((a, b) => b.score - a.score || b.ppr - a.ppr || a.file.localeCompare(b.file));
+  const pureGraphCap = maxPureGraph ?? Math.min(3, Math.max(2, Math.floor(k * 0.35)));
+  const topSlice = selectRrfTopSlice(scored, k, pureGraphCap).map(({ file, score, zone }) => ({ file, score, zone }));
+  return { total: scored.length, topSlice, highConfidenceLexical };
 }
 
 function normalizeSeedLookup(seeds) {

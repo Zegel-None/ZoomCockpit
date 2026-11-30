@@ -46,6 +46,8 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           excludeSeen: { type: 'array', items: { type: 'string', minLength: 1 }, description: '可选已读文件路径列表，排序时降权避免重复推荐' },
           includeSeen: { type: 'boolean', description: '设为 true 时跳过本会话自动已读降权，全量重排' },
           includeTests: { type: 'boolean', description: '设为 true 时将测试文件纳入候选池' },
+          rerank: { type: 'boolean', description: '可选零向量库 /v1/rerank 跨编码器精排开关（默认关闭；超时或离线自动静默回退默认档）' },
+          rerankTop: posIntProp('可选重排候选池大小（默认 50）'),
           root: rootField
         },
         required: requireRoot ? ['query', 'root'] : ['query'],
@@ -188,7 +190,7 @@ function resolveCallRoot(args, baseRoot, requireRoot = false) {
 function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   const allowed = baseCmd === 'brief'
     ? ['budget', 'root', 'focus']
-    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'anchorMode', 'intent', 'changed', 'withSymbols', 'excludeSeen', 'includeSeen', 'includeTests'];
+    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'anchorMode', 'intent', 'changed', 'withSymbols', 'excludeSeen', 'includeSeen', 'includeTests', 'rerank', 'rerankTop'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const bCheck = validatePosInt(args.budget, 'budget');
@@ -207,6 +209,9 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (args.includeSeen !== undefined && typeof args.includeSeen !== 'boolean') return { rpcError: 'includeSeen must be boolean' };
   if (args.includeTests !== undefined && typeof args.includeTests !== 'boolean') return { rpcError: 'includeTests must be boolean' };
   if (args.withSymbols !== undefined && typeof args.withSymbols !== 'boolean') return { rpcError: 'withSymbols must be boolean' };
+  if (args.rerank !== undefined && typeof args.rerank !== 'boolean') return { rpcError: 'rerank must be boolean' };
+  const rtCheck = validatePosInt(args.rerankTop, 'rerankTop');
+  if (!rtCheck.ok) return rtCheck;
   if (args.anchorMode !== undefined && args.anchorMode !== 'outgoing' && args.anchorMode !== 'both') {
     return { rpcError: 'anchorMode must be outgoing or both' };
   }
@@ -234,6 +239,9 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (args.changed?.length) argv.push('--changed', args.changed.map((s) => s.trim()).join(','));
   if (args.withSymbols) argv.push('--with-symbols');
   if (args.includeTests) argv.push('--include-tests');
+  if (args.rerank === true) argv.push('--rerank');
+  else if (args.rerank === false) argv.push('--no-rerank');
+  if (rtCheck.value) argv.push('--rerank-top', String(rtCheck.value));
   const mergedSeen = args.anchor !== undefined
     ? []
     : [...new Set([
@@ -394,10 +402,16 @@ function handleToolCall(params, baseRoot, dispatchCommand, cfg) {
   if (rootCheck.toolError) return { result: { isError: true, content: [{ type: 'text', text: rootCheck.toolError }] } };
   try {
     const res = dispatchCommand(built.argv, rootCheck.root);
-    if (baseCmd === 'zoom' && res.exitCode === 0) {
-      recordSessionSeen(cfg.sessionSeen, rootCheck.root, args.targets);
+    const finalize = (r) => {
+      if (baseCmd === 'zoom' && r.exitCode === 0) {
+        recordSessionSeen(cfg.sessionSeen, rootCheck.root, args.targets);
+      }
+      return { result: formatDispatchResult(r) };
+    };
+    if (res && typeof res.then === 'function') {
+      return res.then(finalize, (err) => ({ result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } }));
     }
-    return { result: formatDispatchResult(res) };
+    return finalize(res);
   } catch (err) {
     return { result: { isError: true, content: [{ type: 'text', text: err?.message || String(err) }] } };
   }
@@ -420,7 +434,8 @@ function dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg) {
   if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: cfg.tools } };
   if (method === 'tools/call') {
     const out = handleToolCall(params, resolvedRoot, dispatchCommand, cfg);
-    return out.rpcError ? jsonRpcError(id, -32602, out.rpcError) : { jsonrpc: '2.0', id, result: out.result };
+    const wrap = (o) => (o.rpcError ? jsonRpcError(id, -32602, o.rpcError) : { jsonrpc: '2.0', id, result: o.result });
+    return out && typeof out.then === 'function' ? out.then(wrap) : wrap(out);
   }
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
 }
@@ -467,7 +482,16 @@ function drainMcpBuffer(state, isEof) {
     }
     try {
       const reply = state.dispatchRpc(JSON.parse(step.rawText));
-      if (reply !== null) writeMcpReply(state, reply, step.mode);
+      if (reply && typeof reply.then === 'function') {
+        const mode = step.mode;
+        const p = reply.then(
+          (resolved) => { if (resolved !== null) writeMcpReply(state, resolved, mode); },
+          (err) => writeMcpReply(state, jsonRpcError(null, -32603, err?.message || String(err)), mode)
+        ).finally(() => state.pending.delete(p));
+        state.pending.add(p);
+      } else if (reply !== null) {
+        writeMcpReply(state, reply, step.mode);
+      }
     } catch {
       writeMcpReply(state, jsonRpcError(null, -32700, 'Parse error'), step.mode);
     }
@@ -488,7 +512,7 @@ export function startCockpitMcp({
   const dispatchRpc = createMcpDispatcher({ root, dispatchCommand, serverName, toolPrefix, brandName, requireRoot });
   const resolvedRoot = resolve(root);
   if (!existsSync(resolvedRoot)) throw new Error(`项目根目录不存在：${resolvedRoot}`);
-  const state = { rxBuf: Buffer.alloc(0), replyMode: 'ndjson', pipeClosed: false, stdout, stderr, dispatchRpc };
+  const state = { rxBuf: Buffer.alloc(0), replyMode: 'ndjson', pipeClosed: false, stdout, stderr, dispatchRpc, pending: new Set() };
   const onStdoutErr = (err) => {
     if (err?.code === 'EPIPE') state.pipeClosed = true;
     else stderr?.write?.(`mcp stdout error: ${err?.message || String(err)}\n`);
@@ -502,8 +526,10 @@ export function startCockpitMcp({
     });
     stdin.on('end', () => {
       drainMcpBuffer(state, true);
-      stdout.off('error', onStdoutErr);
-      resolvePromise(0);
+      Promise.allSettled([...state.pending]).then(() => {
+        stdout.off('error', onStdoutErr);
+        resolvePromise(0);
+      });
     });
     stdin.resume?.();
   });
