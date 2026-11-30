@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZoomCockpit</title>
+  <meta name="description" content="Zero-dependency codebase knowledge graph progressive zoom engine and live retrieval diagnostic workbench powered by native SQLite FTS5, symbol-level IDF-PPR, and unweighted Reciprocal Rank Fusion." />
+  <meta property="og:title" content="ZoomCockpit" />
+  <meta property="og:description" content="Zero-dependency codebase knowledge graph progressive zoom engine and live retrieval diagnostic workbench powered by native SQLite FTS5, symbol-level IDF-PPR, and unweighted Reciprocal Rank Fusion." />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen bg-white text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
+  <!-- Strict 3-Zone Top Bar Contract -->
+  <header class="flex items-center justify-between gap-8 px-6 py-3.5 border-b border-slate-200 bg-white">
+    <a href="/" id="brand-home-link" class="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+      ZoomCockpit
+    </a>
+
+    <nav aria-label="Primary views" class="flex items-center gap-6 text-sm font-semibold text-slate-600 overflow-x-auto">
+      <button type="button" data-nav-tab="locate" class="py-1 border-b-2 border-blue-600 text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+        Locate &amp; RRF
+      </button>
+      <button type="button" data-nav-tab="brief" class="py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+        Repo Brief
+      </button>
+      <button type="button" data-nav-tab="impact" class="py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+        Impact Radar
+      </button>
+      <button type="button" data-nav-tab="bench" class="py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+        Benchmark Lab
+      </button>
+    </nav>
+
+    <div class="flex items-center shrink-0">
+      <button type="button" id="header-run-eval-btn" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+        Open Benchmark Lab
+      </button>
+    </div>
+  </header>
+
+  <!-- Workspace Canvas: 256px Left Sidebar + Main Viewport -->
+  <div class="flex min-h-[calc(100vh-57px)] flex-col lg:flex-row">
+    <aside aria-label="Workspace configuration" class="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/70 p-5 flex flex-col gap-6">
+      <div>
+        <label for="workspace-select" class="block text-xs font-semibold text-slate-700 mb-2">
+          Active Workspace
+        </label>
+        <select id="workspace-select" class="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
+          <option value="polyglot-shop">Loading workspaces…</option>
+        </select>
+        <p id="workspace-meta-line" class="mt-2 text-xs text-slate-500 font-mono tabular-nums">
+          Initializing engine…
+        </p>
+      </div>
+
+      <div class="border-t border-slate-200 pt-5">
+        <h2 class="text-xs font-semibold text-slate-700 mb-2.5">Diagnostic Query Presets</h2>
+        <div id="preset-list" class="flex flex-col gap-1.5"></div>
+      </div>
+
+      <div class="border-t border-slate-200 pt-5">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-semibold text-slate-700">Session Seen Mask</h2>
+          <button type="button" id="clear-seen-btn" class="text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer hidden">
+            Reset Mask
+          </button>
+        </div>
+        <p class="text-xs text-slate-500 leading-relaxed mb-2.5">
+          SERBench Set-Complement: seen files keep seeding Graph-PPR while ranking behind unseen candidates.
+        </p>
+        <div id="seen-mask-list" class="text-xs text-slate-500 font-mono">
+          No files masked yet.
+        </div>
+      </div>
+
+      <div class="mt-auto border-t border-slate-200 pt-4 text-xs text-slate-500 leading-relaxed">
+        <div id="engine-footer-summary" class="font-mono tabular-nums">
+          SQLite FTS5 · Symbol-PPR (α=0.15) · RRF (k=60)
+        </div>
+      </div>
+    </aside>
+
+    <main id="main-viewport" class="flex-1 min-w-0 bg-white"></main>
+  </div>
+
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

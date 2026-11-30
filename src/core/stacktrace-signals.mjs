@@ -72,7 +72,7 @@ export function parseMultiLangStackFrames(rawText) {
     const key = `${file.toLowerCase()}:${line}:${methodName.toLowerCase()}`;
     if (seenKey.has(key)) return;
     seenKey.add(key);
-    frames.push({ file, lowerFile: file.toLowerCase(), line, methodName, lang });
+    frames.push({ file, filePath: file, lowerFile: file.toLowerCase(), line, methodName, lang });
   };
 
   for (let i = 0; i < lines.length; i++) {

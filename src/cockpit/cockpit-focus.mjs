@@ -3,6 +3,8 @@ import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildFileSkeleton,
+  buildLightweightRankGraph,
+  collectRankCandidateFiles,
   explainRank,
   getSeedMeta,
   loadRankGraph,
@@ -56,12 +58,12 @@ function summarizeFileSymbols(root, file, query, handle, functionsByFile = null,
 function buildFocusCandidates(root, rawFocus, handle, k = 10) {
   const fileSeeds = parseFocusFileSeeds(root, rawFocus);
   const mode = fileSeeds.length > 0 ? 'files' : 'query';
-  const graph = loadRankGraph(root, { handle });
+  const graph = loadRankGraph(root, { handle }) || buildLightweightRankGraph(root, collectRankCandidateFiles(root, null));
 
   if (mode === 'files') {
     const w = 1 / fileSeeds.length;
     const seeds = new Map(fileSeeds.map((f) => [f, w]));
-    if (graph) {
+    if (graph && graph.files?.length > 0) {
       const vec = personalizedPageRank(graph, seeds, { alpha: 0.15 });
       const seedSet = new Set(fileSeeds);
       const list = [];
@@ -71,7 +73,7 @@ function buildFocusCandidates(root, rawFocus, handle, k = 10) {
       list.sort((a, b) => Number(b.isSeed) - Number(a.isSeed) || b.score - a.score || a.file.localeCompare(b.file));
       return {
         mode,
-        engine: 'cbm_ppr',
+        engine: handle ? 'cbm_ppr' : 'repomap_lite_ppr',
         files: list.slice(0, k).map((item) => {
           const exp = explainRank(graph, seeds, item.file);
           const rel = exp.isSeed
@@ -100,7 +102,7 @@ function buildFocusCandidates(root, rawFocus, handle, k = 10) {
 
   const seeds = scoreSeeds(root, rawFocus, { handle, stableFtsTies: true });
   const seedMeta = getSeedMeta(seeds);
-  if (graph && seeds.size > 0) {
+  if (graph && graph.files?.length > 0 && seeds.size > 0) {
     const symRes = handle ? scoreSymbolSeeds(handle, rawFocus, graph.files, { stableFtsTies: true }) : { ranked: [] };
     const ranked = rankCandidatesRrf(graph, {
       seeds,
@@ -110,7 +112,7 @@ function buildFocusCandidates(root, rawFocus, handle, k = 10) {
     });
     return {
       mode,
-      engine: 'cbm_rrf',
+      engine: handle ? 'cbm_rrf' : 'repomap_lite_rrf',
       files: ranked.topSlice.map((item) => {
         const exp = explainRank(graph, seeds, item.file);
         const rel = exp.isSeed

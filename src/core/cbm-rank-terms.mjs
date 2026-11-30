@@ -12,7 +12,7 @@ import {
 } from './body-bm25.mjs';
 
 const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|pyi|go|rs|java|kt|kts|rb|php|c|cpp|cc|cxx|h|hpp|cs|swift|scala)$/i;
-const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
+const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|\.d\.[cm]?ts$|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
 const SEED_TERMS_MAP = new WeakMap();
 const SEED_META_MAP = new WeakMap();
 const CORMACK_RRF_K = 60;

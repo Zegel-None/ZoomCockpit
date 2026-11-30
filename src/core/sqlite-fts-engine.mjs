@@ -1,4 +1,4 @@
-// Native C-level SQLite FTS5 chunk & file BM25 engine (built-in node:sqlite, Callan MaxP passage aggregation, zero external deps)
+// Native C-level SQLite FTS5 homogeneous file & AST-symbol BM25 engine (built-in node:sqlite, zero external deps)
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { sha256 } from '../shared/hash.mjs';
 import { CK_CACHE_SCHEMA } from './cockpit-cache.mjs';
 
-const FTS_ENGINE_VERSION = 'zc-fts5-v3';
+const FTS_ENGINE_VERSION = 'zc-fts5-v4';
 const FTS_MEM_HANDLES = new Map();
 const FTS_MEM_MAX = 8;
 const MAX_INDEX_FILE_BYTES = 524288; // 512 KB covers large modules like Django query.py without OOM on minified bundles
@@ -50,8 +50,7 @@ function extractLightweightSymbolSpans(lines) {
       name: m[2],
       label: /\bclass\b|\bstruct\b|\binterface\b|\btrait\b/.test(lines[i]) ? 'Class' : 'Function',
       qn: m[2],
-      startLine: i + 1,
-      indent: m[1].length
+      startLine: i + 1
     });
   }
   if (defs.length === 0) return [];
@@ -68,7 +67,7 @@ function extractLightweightSymbolSpans(lines) {
       endLine
     });
   }
-  return spans.slice(0, 120);
+  return spans.slice(0, 140);
 }
 
 function loadCbmSymbolsByFile(handle, files) {
@@ -97,31 +96,38 @@ function loadCbmSymbolsByFile(handle, files) {
       }
     }
   } catch {
-    // Synthetic in-memory test DBs may omit qualified_name / start_line / end_line
+    // Minimal synthetic test DBs may omit start_line / end_line
   }
   return byFile;
 }
 
 function initFtsSchema(db) {
+  // Separate homogeneous FTS5 tables prevent tiny 2-line functions from distorting file-level avgdl in bm25()
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_meta (
-      file TEXT PRIMARY KEY,
+      id INTEGER PRIMARY KEY,
+      file TEXT UNIQUE NOT NULL,
       mtime_ms REAL NOT NULL,
       size INTEGER NOT NULL,
-      sym_count INTEGER NOT NULL DEFAULT 0
+      sym_count INTEGER NOT NULL DEFAULT 0,
+      is_sentinel INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE IF NOT EXISTS chunks (
+    CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
+      tokens,
+      tokenize = 'unicode61 tokenchars ''_'''
+    );
+    CREATE TABLE IF NOT EXISTS sym_chunks (
       id INTEGER PRIMARY KEY,
       file TEXT NOT NULL,
-      kind TEXT NOT NULL,
       symbol_name TEXT NOT NULL,
       symbol_label TEXT NOT NULL,
       qualified_name TEXT NOT NULL,
       start_line INTEGER NOT NULL,
-      end_line INTEGER NOT NULL
+      end_line INTEGER NOT NULL,
+      is_sentinel INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file);
-    CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    CREATE INDEX IF NOT EXISTS idx_sym_chunks_file ON sym_chunks(file);
+    CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
       tokens,
       tokenize = 'unicode61 tokenchars ''_'''
     );
@@ -129,15 +135,23 @@ function initFtsSchema(db) {
 }
 
 function ensurePaddingSentinels(db) {
-  // SQLite's built-in bm25() computes IDF = ln((N - df + 0.5) / (df + 0.5)) and clamps <= 0 to 1e-6.
-  // Keeping 4 inert sentinel rows guarantees N >= 6 even on 2-file unit tests so df=1 retains positive IDF.
-  const row = db.prepare("SELECT COUNT(*) AS cnt FROM chunks WHERE kind = 'sentinel'").get();
-  if (Number(row?.cnt || 0) >= 4) return;
-  const insChunk = db.prepare('INSERT INTO chunks (file, kind, symbol_name, symbol_label, qualified_name, start_line, end_line) VALUES (?, ?, ?, ?, ?, 0, 0)');
-  const insFts = db.prepare('INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)');
-  for (let i = 0; i < 4; i++) {
-    const r = insChunk.run(`__sentinel_${i}__`, 'sentinel', '', '', '');
-    insFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+  const fRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_meta WHERE is_sentinel = 1').get();
+  if (Number(fRow?.cnt || 0) < 4) {
+    const insFile = db.prepare('INSERT OR IGNORE INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 0, 0, 0, 1)');
+    const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
+    for (let i = 0; i < 4; i++) {
+      const r = insFile.run(`__sentinel_file_${i}__`);
+      if (r.changes > 0) insFileFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+    }
+  }
+  const sRow = db.prepare('SELECT COUNT(*) AS cnt FROM sym_chunks WHERE is_sentinel = 1').get();
+  if (Number(sRow?.cnt || 0) < 4) {
+    const insSym = db.prepare('INSERT INTO sym_chunks (file, symbol_name, symbol_label, qualified_name, start_line, end_line, is_sentinel) VALUES (?, ?, ?, ?, 0, 0, 1)');
+    const insSymFts = db.prepare('INSERT INTO symbols_fts (rowid, tokens) VALUES (?, ?)');
+    for (let i = 0; i < 4; i++) {
+      const r = insSym.run(`__sentinel_sym_${i}__`, '', '', '');
+      insSymFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+    }
   }
 }
 
@@ -198,7 +212,7 @@ function buildTokenStream(tokenizeFn, text) {
 }
 
 function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
-  const metaRows = db.prepare('SELECT file, mtime_ms, size, sym_count FROM file_meta').all();
+  const metaRows = db.prepare('SELECT id, file, mtime_ms, size, sym_count FROM file_meta WHERE is_sentinel = 0').all();
   const metaMap = new Map(metaRows.map((r) => [r.file, r]));
   const staleFiles = [];
 
@@ -212,29 +226,37 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
     }
     const prev = metaMap.get(file);
     if (!prev || prev.mtime_ms !== st.mtimeMs || prev.size !== st.size || (handle && prev.sym_count === 0)) {
-      staleFiles.push({ file, absPath, mtimeMs: st.mtimeMs, size: st.size });
+      staleFiles.push({ prevId: prev?.id ?? null, file, absPath, mtimeMs: st.mtimeMs, size: st.size });
     }
   }
 
   if (staleFiles.length === 0) return;
 
   const cbmSymsByFile = loadCbmSymbolsByFile(handle, staleFiles.map((s) => s.file));
-  const selOldIds = db.prepare('SELECT id FROM chunks WHERE file = ?');
-  const delFts = db.prepare('DELETE FROM chunks_fts WHERE rowid = ?');
-  const delChunks = db.prepare('DELETE FROM chunks WHERE file = ?');
-  const upsertMeta = db.prepare('INSERT OR REPLACE INTO file_meta (file, mtime_ms, size, sym_count) VALUES (?, ?, ?, ?)');
-  const insChunk = db.prepare(
-    'INSERT INTO chunks (file, kind, symbol_name, symbol_label, qualified_name, start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  const delFileFts = db.prepare('DELETE FROM files_fts WHERE rowid = ?');
+  const delFileMeta = db.prepare('DELETE FROM file_meta WHERE id = ?');
+  const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, ?, ?, ?, 0)');
+  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
+
+  const selSymIds = db.prepare('SELECT id FROM sym_chunks WHERE file = ?');
+  const delSymFts = db.prepare('DELETE FROM symbols_fts WHERE rowid = ?');
+  const delSymChunks = db.prepare('DELETE FROM sym_chunks WHERE file = ?');
+  const insSymChunk = db.prepare(
+    'INSERT INTO sym_chunks (file, symbol_name, symbol_label, qualified_name, start_line, end_line, is_sentinel) VALUES (?, ?, ?, ?, ?, ?, 0)'
   );
-  const insFts = db.prepare('INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)');
+  const insSymFts = db.prepare('INSERT INTO symbols_fts (rowid, tokens) VALUES (?, ?)');
 
   db.exec('BEGIN IMMEDIATE');
   try {
     for (const item of staleFiles) {
-      for (const old of selOldIds.all(item.file)) {
-        delFts.run(old.id);
+      if (item.prevId !== null) {
+        delFileFts.run(item.prevId);
+        delFileMeta.run(item.prevId);
       }
-      delChunks.run(item.file);
+      for (const oldSym of selSymIds.all(item.file)) {
+        delSymFts.run(oldSym.id);
+      }
+      delSymChunks.run(item.file);
 
       let raw = '';
       try {
@@ -243,21 +265,21 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
         raw = '';
       }
       const lines = raw ? raw.split(/\r?\n/) : [];
-      const fileTokens = buildTokenStream(tokenizeFn, `${item.file}\n${raw}`);
-      const fileRow = insChunk.run(item.file, 'file', '', 'File', '', 1, Math.max(1, lines.length));
-      insFts.run(fileRow.lastInsertRowid, fileTokens);
-
       const spans = cbmSymsByFile.get(item.file) || extractLightweightSymbolSpans(lines);
+
+      const fileRow = insFileMeta.run(item.file, item.mtimeMs, item.size, spans.length);
+      const fileTokens = buildTokenStream(tokenizeFn, `${item.file}\n${raw}`);
+      insFileFts.run(fileRow.lastInsertRowid, fileTokens);
+
       for (const sp of spans) {
         const sLine = Math.max(1, Math.min(lines.length || 1, sp.startLine));
         const eLine = Math.max(sLine, Math.min(lines.length || 1, sp.endLine));
         const sliceText = lines.slice(sLine - 1, eLine).join('\n');
-        const chunkTokens = buildTokenStream(tokenizeFn, `${item.file} ${sp.qn} ${sp.name}\n${sliceText}`);
+        const chunkTokens = buildTokenStream(tokenizeFn, `${sp.qn} ${sp.name}\n${sliceText}`);
         if (!chunkTokens) continue;
-        const cRow = insChunk.run(item.file, 'symbol', sp.name, sp.label, sp.qn, sLine, eLine);
-        insFts.run(cRow.lastInsertRowid, chunkTokens);
+        const cRow = insSymChunk.run(item.file, sp.name, sp.label, sp.qn, sLine, eLine);
+        insSymFts.run(cRow.lastInsertRowid, chunkTokens);
       }
-      upsertMeta.run(item.file, item.mtimeMs, item.size, spans.length);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -272,17 +294,15 @@ function buildEphemeralHeadersDb(files, fileHeaders, tokenizeFn) {
   const db = new DatabaseSync(':memory:');
   initFtsSchema(db);
   ensurePaddingSentinels(db);
-  const insChunk = db.prepare(
-    'INSERT INTO chunks (file, kind, symbol_name, symbol_label, qualified_name, start_line, end_line) VALUES (?, ?, ?, ?, ?, 1, 1)'
-  );
-  const insFts = db.prepare('INSERT INTO chunks_fts (rowid, tokens) VALUES (?, ?)');
+  const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 1, 1, 0, 0)');
+  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
   for (const file of files) {
     const hdr = fileHeaders instanceof Map
       ? String(fileHeaders.get(file) || '')
       : String(fileHeaders?.[file] || '');
     const tokStream = buildTokenStream(tokenizeFn, `${file}\n${hdr}`);
-    const r = insChunk.run(file, 'file', '', 'File', '');
-    insFts.run(r.lastInsertRowid, tokStream);
+    const r = insFileMeta.run(file);
+    insFileFts.run(r.lastInsertRowid, tokStream);
   }
   return db;
 }
@@ -292,9 +312,10 @@ function sanitizeFtsTerm(term) {
 }
 
 /**
- * Queries SQLite C-native FTS5 `bm25()` across AST symbol chunks and file chunks,
- * aggregating to files via parameter-free Callan (SIGIR 1994) MaxP (`max_{chunk in file} bm25(chunk)`)
- * while simultaneously returning ranked symbol spans per file (`functionsByFile`).
+ * Queries homogeneous SQLite C-native FTS5 `files_fts` (document-level BM25) and `symbols_fts`
+ * (AST function/class passage-level BM25), fusing file-level BM25 with Callan MaxP passage BM25
+ * via unweighted Cormack RRF(k=60) when symbol passages exist while preserving exact file BM25 on
+ * non-function modules (e.g. config/locale tables).
  */
 export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn, opts = {}) {
   const empty = {
@@ -338,59 +359,30 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
 
     const fileSet = new Set(files);
     const matchExpr = cleanTerms.map((t) => `"${t.term}"`).join(' OR ');
-    const rows = db.prepare(`
+
+    // 1. Homogeneous whole-file Okapi BM25 (`files_fts`)
+    const fileRows = db.prepare(`
       SELECT
-        c.file AS file,
-        c.kind AS kind,
-        c.symbol_name AS symbolName,
-        c.symbol_label AS symbolLabel,
-        c.qualified_name AS qualifiedName,
-        c.start_line AS startLine,
-        c.end_line AS endLine,
-        chunks_fts.tokens AS tokenText,
-        -bm25(chunks_fts) AS score
-      FROM chunks_fts
-      JOIN chunks c ON c.id = chunks_fts.rowid
-      WHERE chunks_fts MATCH ? AND c.kind != 'sentinel'
-      ORDER BY bm25(chunks_fts) ASC, c.file ASC, c.start_line ASC
-      LIMIT 2500
+        m.file AS file,
+        files_fts.tokens AS tokenText,
+        -bm25(files_fts) AS score
+      FROM files_fts
+      JOIN file_meta m ON m.id = files_fts.rowid
+      WHERE files_fts MATCH ? AND m.is_sentinel = 0
+      ORDER BY bm25(files_fts) ASC, m.file ASC
+      LIMIT 1500
     `).all(matchExpr);
 
     const rawByFile = new Map();
-    const symMapByFile = new Map();
     const matchedTermsSetByFile = new Map();
     const nonGramTerms = cleanTerms.filter((t) => !t.isCjkGram).map((t) => t.term);
 
-    for (const r of rows) {
+    for (const r of fileRows) {
       if (!fileSet.has(r.file)) continue;
       const score = Number(r.score || 0);
       if (!(score > 0)) continue;
-
-      // Callan (SIGIR 1994) MaxP parameter-free passage-to-document score
-      const prevMax = rawByFile.get(r.file) || 0;
-      if (score > prevMax) rawByFile.set(r.file, score);
-
-      if (r.kind === 'symbol' && r.symbolName) {
-        let symMap = symMapByFile.get(r.file);
-        if (!symMap) {
-          symMap = new Map();
-          symMapByFile.set(r.file, symMap);
-        }
-        const symKey = `${r.symbolName}:${r.startLine}`;
-        const prevSym = symMap.get(symKey);
-        if (!prevSym || score > prevSym.score) {
-          symMap.set(symKey, {
-            name: r.symbolName,
-            label: r.symbolLabel,
-            qn: r.qualifiedName,
-            startLine: Number(r.startLine || 1),
-            endLine: Number(r.endLine || 1),
-            score
-          });
-        }
-      }
-
-      if (r.kind === 'file' && nonGramTerms.length > 0 && !matchedTermsSetByFile.has(r.file)) {
+      rawByFile.set(r.file, score);
+      if (nonGramTerms.length > 0) {
         const padded = ` ${String(r.tokenText || '')} `;
         const hitList = [];
         for (const t of nonGramTerms) {
@@ -403,19 +395,57 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
       }
     }
 
+    // 2. Homogeneous AST symbol passage Okapi BM25 (`symbols_fts`) for function-level localization
     const functionsByFile = new Map();
-    for (const [file, symMap] of symMapByFile.entries()) {
-      const sortedSyms = [...symMap.values()].sort(
-        (a, b) => b.score - a.score || a.startLine - b.startLine || a.name.localeCompare(b.name)
-      );
-      functionsByFile.set(file, sortedSyms);
-    }
+    if (!hasSyntheticHeaders) {
+      const symRows = db.prepare(`
+        SELECT
+          s.file AS file,
+          s.symbol_name AS symbolName,
+          s.symbol_label AS symbolLabel,
+          s.qualified_name AS qualifiedName,
+          s.start_line AS startLine,
+          s.end_line AS endLine,
+          -bm25(symbols_fts) AS score
+        FROM symbols_fts
+        JOIN sym_chunks s ON s.id = symbols_fts.rowid
+        WHERE symbols_fts MATCH ? AND s.is_sentinel = 0
+        ORDER BY bm25(symbols_fts) ASC, s.file ASC, s.start_line ASC
+        LIMIT 2000
+      `).all(matchExpr);
 
-    // Ensure matchedTerms is populated even when only a symbol chunk matched
-    for (const file of rawByFile.keys()) {
-      if (!matchedTermsSetByFile.has(file)) {
-        const topSym = functionsByFile.get(file)?.[0];
-        if (topSym) matchedTermsSetByFile.set(file, [topSym.name]);
+      const symMapByFile = new Map();
+      for (const r of symRows) {
+        if (!fileSet.has(r.file)) continue;
+        const score = Number(r.score || 0);
+        if (!(score > 0)) continue;
+        let symMap = symMapByFile.get(r.file);
+        if (!symMap) {
+          symMap = new Map();
+          symMapByFile.set(r.file, symMap);
+        }
+        const key = `${r.symbolName}:${r.startLine}`;
+        const prev = symMap.get(key);
+        if (!prev || score > prev.score) {
+          symMap.set(key, {
+            name: r.symbolName,
+            label: r.symbolLabel,
+            qn: r.qualifiedName,
+            startLine: Number(r.startLine || 1),
+            endLine: Number(r.endLine || 1),
+            score
+          });
+        }
+      }
+
+      for (const [file, symMap] of symMapByFile.entries()) {
+        const sortedSyms = [...symMap.values()].sort(
+          (a, b) => b.score - a.score || a.startLine - b.startLine || a.name.localeCompare(b.name)
+        );
+        functionsByFile.set(file, sortedSyms);
+        if (!rawByFile.has(file) && sortedSyms[0]) {
+          rawByFile.set(file, sortedSyms[0].score);
+        }
       }
     }
 

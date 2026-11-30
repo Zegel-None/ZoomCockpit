@@ -1,0 +1,202 @@
+{
+  "generatedAt": "2026-11-30T05:46:12.867Z",
+  "k": 10,
+  "entries": [
+    {
+      "name": "zc-wild-dayjs",
+      "path": "/tmp/zc-wild-dayjs",
+      "navigation": {
+        "suite": "repo",
+        "corpusFiles": 188,
+        "k": 10,
+        "splits": [
+          "git"
+        ],
+        "counts": {
+          "git": 150
+        },
+        "hiddenOverlapAudit": null,
+        "results": {
+          "grep-raw": {
+            "git": {
+              "count": 150,
+              "recallAt1": 0.34,
+              "recallAt3": 0.5667,
+              "recallAt5": 0.6467,
+              "recallAt10": 0.7267,
+              "allGoldAt5": 0.6067,
+              "goldCoverageAt5": 0.6278,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.4612,
+              "avgTokens": 1031,
+              "avgMs": 5.28
+            }
+          },
+          "grep-bm25": {
+            "git": {
+              "count": 150,
+              "recallAt1": 0.5067,
+              "recallAt3": 0.7467,
+              "recallAt5": 0.8133,
+              "recallAt10": 0.8533,
+              "allGoldAt5": 0.7667,
+              "goldCoverageAt5": 0.79,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.6379,
+              "avgTokens": 902.8,
+              "avgMs": 4.66
+            }
+          },
+          "cbm-fts": {
+            "git": {
+              "count": 150,
+              "recallAt1": 0.3533,
+              "recallAt3": 0.5,
+              "recallAt5": 0.5133,
+              "recallAt10": 0.5667,
+              "allGoldAt5": 0.48,
+              "goldCoverageAt5": 0.4989,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.4323,
+              "avgTokens": 357,
+              "avgMs": 11.43
+            }
+          },
+          "zoom-locate": {
+            "git": {
+              "count": 150,
+              "recallAt1": 0.4533,
+              "recallAt3": 0.66,
+              "recallAt5": 0.8133,
+              "recallAt10": 0.94,
+              "allGoldAt5": 0.7533,
+              "goldCoverageAt5": 0.7822,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.5989,
+              "avgTokens": 724.3,
+              "avgMs": 126.12
+            }
+          }
+        }
+      },
+      "skeleton": {
+        "label": "zc-wild-dayjs",
+        "filesEvaluated": 188,
+        "totalRawTokens": 81837,
+        "totalSkeletonTokens": 9035,
+        "tokenReductionPct": 89,
+        "exportedSymbolsChecked": 2,
+        "exportedSymbolRetentionPct": 100,
+        "byExtension": {
+          ".js": {
+            "files": 188,
+            "rawTokens": 81837,
+            "skeletonTokens": 9035,
+            "reductionPct": 89
+          }
+        }
+      }
+    },
+    {
+      "name": "typer",
+      "path": "/tmp/zoom-cockpit-wild-repos/typer",
+      "navigation": {
+        "suite": "repo",
+        "corpusFiles": 341,
+        "k": 10,
+        "splits": [
+          "git"
+        ],
+        "counts": {
+          "git": 48
+        },
+        "hiddenOverlapAudit": null,
+        "results": {
+          "grep-raw": {
+            "git": {
+              "count": 48,
+              "recallAt1": 0.2292,
+              "recallAt3": 0.375,
+              "recallAt5": 0.4375,
+              "recallAt10": 0.5,
+              "allGoldAt5": 0.4375,
+              "goldCoverageAt5": 0.4375,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.3237,
+              "avgTokens": 1285.9,
+              "avgMs": 8.72
+            }
+          },
+          "grep-bm25": {
+            "git": {
+              "count": 48,
+              "recallAt1": 0.25,
+              "recallAt3": 0.3958,
+              "recallAt5": 0.4375,
+              "recallAt10": 0.4792,
+              "allGoldAt5": 0.4375,
+              "goldCoverageAt5": 0.4375,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.3304,
+              "avgTokens": 660.6,
+              "avgMs": 4.79
+            }
+          },
+          "cbm-fts": {
+            "git": {
+              "count": 48,
+              "recallAt1": 0.2708,
+              "recallAt3": 0.3958,
+              "recallAt5": 0.4375,
+              "recallAt10": 0.8125,
+              "allGoldAt5": 0.3958,
+              "goldCoverageAt5": 0.4167,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.3772,
+              "avgTokens": 629.5,
+              "avgMs": 23.55
+            }
+          },
+          "zoom-locate": {
+            "git": {
+              "count": 48,
+              "recallAt1": 0.2083,
+              "recallAt3": 0.3542,
+              "recallAt5": 0.3958,
+              "recallAt10": 0.5,
+              "allGoldAt5": 0.3958,
+              "goldCoverageAt5": 0.3958,
+              "emptyOnNoAnswer": null,
+              "mrr": 0.2983,
+              "avgTokens": 1013.5,
+              "avgMs": 303.05
+            }
+          }
+        }
+      },
+      "skeleton": {
+        "label": "typer",
+        "filesEvaluated": 341,
+        "totalRawTokens": 188037,
+        "totalSkeletonTokens": 20613,
+        "tokenReductionPct": 89,
+        "exportedSymbolsChecked": 580,
+        "exportedSymbolRetentionPct": 100,
+        "byExtension": {
+          ".py": {
+            "files": 339,
+            "rawTokens": 182658,
+            "skeletonTokens": 20502,
+            "reductionPct": 88.8
+          },
+          ".js": {
+            "files": 2,
+            "rawTokens": 5379,
+            "skeletonTokens": 111,
+            "reductionPct": 97.9
+          }
+        }
+      }
+    }
+  ]
+}

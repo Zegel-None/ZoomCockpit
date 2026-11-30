@@ -157,7 +157,11 @@ for (const inst of instances) {
       tokens = body.tokens ?? null;
     } catch { files = []; }
   }
-  const funcs = files.length ? rankSymbols(q, files.slice(0, 5)) : [];
+  const funcs = files.length
+    ? (typeof zc.rankRepositoryFunctions === 'function'
+        ? zc.rankRepositoryFunctions(repoDir, q, files.slice(0, 5), { handle, limit: 15 })
+        : rankSymbols(q, files.slice(0, 5)))
+    : [];
   out.push({
     instance_id: inst.instance_id,
     locate_ms: Number(elapsed.toFixed(1)),

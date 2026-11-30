@@ -29,6 +29,40 @@ function extractRerankItems(payload) {
   return null;
 }
 
+export function fuseRerankScoresRrf(slice, rawItems) {
+  const items = Array.isArray(slice) ? slice : [];
+  const rerankByIdx = new Map();
+  for (const item of Array.isArray(rawItems) ? rawItems : []) {
+    const idx = Number(item?.index);
+    const score = Number(item?.relevance_score ?? item?.score);
+    if (Number.isInteger(idx) && idx >= 0 && idx < items.length && Number.isFinite(score)) {
+      rerankByIdx.set(idx, score);
+    }
+  }
+  if (rerankByIdx.size === 0) return null;
+
+  // Order slice indices by cross-encoder score DESC to derive rerankRank = 1..N
+  const rerankOrder = items
+    .map((_, idx) => ({ idx, ceScore: rerankByIdx.has(idx) ? rerankByIdx.get(idx) : -Infinity }))
+    .sort((a, b) => b.ceScore - a.ceScore || a.idx - b.idx);
+  const rerankRankByIdx = new Map(rerankOrder.map((entry, pos) => [entry.idx, pos + 1]));
+
+  // Unweighted Cormack RRF(k=60) between initial retrieval rank and cross-encoder rank (zero magic blend weights)
+  const reranked = items.map((item, idx) => {
+    const baseRank = idx + 1;
+    const ceRank = rerankRankByIdx.get(idx) || items.length;
+    const rrfScore = 1 / (CORMACK_RRF_K + baseRank) + 1 / (CORMACK_RRF_K + ceRank);
+    return {
+      ...item,
+      score: Number(rrfScore.toFixed(6)),
+      rerankScore: Number((rerankByIdx.get(idx) ?? 0).toFixed(6)),
+      _ceRank: ceRank
+    };
+  });
+  reranked.sort((a, b) => b.score - a.score || a._ceRank - b._ceRank || String(a.file || '').localeCompare(String(b.file || '')));
+  return reranked.map(({ _ceRank, ...restFields }) => restFields);
+}
+
 export async function rerankCandidatesWithApi(projectRoot, query, candidates, opts = {}) {
   const list = Array.isArray(candidates) ? candidates : [];
   const cfg = resolveRerankerConfig(opts);
@@ -78,38 +112,10 @@ export async function rerankCandidatesWithApi(projectRoot, query, candidates, op
       return { applied: false, candidates: list, rerankFallbackReason: 'invalid_response' };
     }
 
-    const rerankByIdx = new Map();
-    for (const item of rawItems) {
-      const idx = Number(item?.index);
-      const score = Number(item?.relevance_score ?? item?.score);
-      if (Number.isInteger(idx) && idx >= 0 && idx < slice.length && Number.isFinite(score)) {
-        rerankByIdx.set(idx, score);
-      }
-    }
-    if (rerankByIdx.size === 0) {
+    const cleaned = fuseRerankScoresRrf(slice, rawItems);
+    if (!cleaned) {
       return { applied: false, candidates: list, rerankFallbackReason: 'empty_scores' };
     }
-
-    // Order slice indices by cross-encoder score DESC to derive rerankRank = 1..N
-    const rerankOrder = slice
-      .map((_, idx) => ({ idx, ceScore: rerankByIdx.has(idx) ? rerankByIdx.get(idx) : -Infinity }))
-      .sort((a, b) => b.ceScore - a.ceScore || a.idx - b.idx);
-    const rerankRankByIdx = new Map(rerankOrder.map((entry, pos) => [entry.idx, pos + 1]));
-
-    // Unweighted Cormack RRF(k=60) between initial retrieval rank and cross-encoder rank (zero magic blend weights)
-    const reranked = slice.map((item, idx) => {
-      const baseRank = idx + 1;
-      const ceRank = rerankRankByIdx.get(idx) || slice.length;
-      const rrfScore = 1 / (CORMACK_RRF_K + baseRank) + 1 / (CORMACK_RRF_K + ceRank);
-      return {
-        ...item,
-        score: Number(rrfScore.toFixed(6)),
-        rerankScore: Number((rerankByIdx.get(idx) ?? 0).toFixed(6)),
-        _ceRank: ceRank
-      };
-    });
-    reranked.sort((a, b) => b.score - a.score || a._ceRank - b._ceRank || a.file.localeCompare(b.file));
-    const cleaned = reranked.map(({ _ceRank, ...restFields }) => restFields);
     return { applied: true, model: cfg.model, candidates: [...cleaned, ...rest] };
   } catch (err) {
     const isTimeout = err?.name === 'AbortError' || String(err?.message || '').includes('timeout');

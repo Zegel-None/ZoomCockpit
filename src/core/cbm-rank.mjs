@@ -61,6 +61,7 @@ function buildNormalizedAdjacency(rawOut) {
 function buildCsrFromRowMaps(rowMaps) {
   const n = rowMaps.length;
   const rowPtr = new Int32Array(n + 1);
+  const selfRetain = new Float64Array(n);
   let nnz = 0;
   for (let u = 0; u < n; u++) {
     let valid = 0;
@@ -79,14 +80,20 @@ function buildCsrFromRowMaps(rowMaps) {
       if (w > 0) sum += w;
     }
     if (sum <= 0) continue;
+    let moved = 0;
     for (const [v, w] of rowMaps[u].entries()) {
       if (!(w > 0)) continue;
+      // Parameter-free inverse target degree damping: prevents leaf modules from dumping 100% of walk mass into high-degree hubs
+      const targetDeg = Math.max(1, rowMaps[v]?.size || 1);
+      const trans = (w / sum) / targetDeg;
       colIdx[pos] = v;
-      val[pos] = w / sum;
+      val[pos] = trans;
+      moved += trans;
       pos++;
     }
+    selfRetain[u] = Math.max(0, 1 - moved);
   }
-  return { n, rowPtr, colIdx, val };
+  return { n, rowPtr, colIdx, val, selfRetain };
 }
 
 function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
@@ -233,6 +240,16 @@ function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
       addHetEdge(e.u, e.v, e.weight);
       recordEdge(rawOut, viaSources, e.u, e.v, e.weight, e.type, true);
       recordEdge(rawOut, viaSources, e.v, e.u, e.weight, e.type, true);
+    }
+  }
+
+  // Connect each File node to its defined AST Symbol nodes with normalized 1/|syms(f)| share (LocAgent CONTAINS edges)
+  for (let fi = 0; fi < totalFiles; fi++) {
+    const syms = fileSymbols[fi];
+    if (syms.length === 0) continue;
+    const containW = 1 / syms.length;
+    for (const symIdx of syms) {
+      addHetEdge(fi, totalFiles + symIdx, containW);
     }
   }
 
@@ -433,18 +450,17 @@ function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { 
     }
 
     if (matchedSyms.length > 0 && matchedSum > 0) {
-      // Seed matched symbols directly + retain file import coupling via equal split
       const symShare = fileW / 2;
       s[fileIdx] += fileW - symShare;
       for (const m of matchedSyms) {
         s[totalFiles + m.symIdx] += symShare * (m.w / matchedSum);
       }
     } else {
-      // Uniform distribution across file and its symbols when file matched only via path/header
-      const unit = fileW / (1 + symsInFile.length);
-      s[fileIdx] += unit;
+      const symShare = fileW / 2;
+      s[fileIdx] += fileW - symShare;
+      const perSym = symShare / symsInFile.length;
       for (const symIdx of symsInFile) {
-        s[totalFiles + symIdx] += unit;
+        s[totalFiles + symIdx] += perSym;
       }
     }
   }
@@ -454,7 +470,7 @@ function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { 
   if (!(totalSeed > 0)) return { fileMaxScores: new Float64Array(totalFiles), pprSymbolsByFile: new Map() };
   for (let i = 0; i < csr.n; i++) s[i] /= totalSeed;
 
-  const { rowPtr, colIdx, val, n } = csr;
+  const { rowPtr, colIdx, val, selfRetain, n } = csr;
   let r = new Float64Array(s);
   for (let iter = 0; iter < iters; iter++) {
     const next = new Float64Array(n);
@@ -471,6 +487,9 @@ function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { 
       const scale = (1 - alpha) * ru;
       for (let e = start; e < end; e++) {
         next[colIdx[e]] += scale * val[e];
+      }
+      if (selfRetain[u] > 0) {
+        next[u] += scale * selfRetain[u];
       }
     }
     const teleport = alpha + (1 - alpha) * dangling;
@@ -705,7 +724,36 @@ export function rankCandidatesRrf(graph, {
       vec = symRes.fileMaxScores;
       pprSymbolsByFile = symRes.pprSymbolsByFile;
     } else {
-      vec = personalizedPageRank(graph, pprSeeds, { alpha });
+      const liteCsr = buildCsrFromRowMaps(graph.out || []);
+      const { vec: sVec, hasMass } = buildSeedVector(graph, pprSeeds);
+      if (!hasMass) {
+        vec = sVec;
+      } else {
+        let r = new Float64Array(sVec);
+        for (let iter = 0; iter < 32; iter++) {
+          const next = new Float64Array(liteCsr.n);
+          let dangling = 0;
+          for (let u = 0; u < liteCsr.n; u++) {
+            const ru = r[u];
+            if (ru === 0) continue;
+            const sPtr = liteCsr.rowPtr[u];
+            const ePtr = liteCsr.rowPtr[u + 1];
+            if (sPtr === ePtr) { dangling += ru; continue; }
+            const scale = (1 - alpha) * ru;
+            for (let e = sPtr; e < ePtr; e++) next[liteCsr.colIdx[e]] += scale * liteCsr.val[e];
+            if (liteCsr.selfRetain[u] > 0) next[u] += scale * liteCsr.selfRetain[u];
+          }
+          const teleport = alpha + (1 - alpha) * dangling;
+          let l1 = 0;
+          for (let i = 0; i < liteCsr.n; i++) {
+            next[i] += teleport * sVec[i];
+            l1 += Math.abs(next[i] - r[i]);
+          }
+          r = next;
+          if (l1 < 1e-6) break;
+        }
+        vec = r;
+      }
     }
     const gList = [];
     for (let i = 0; i < graph.files.length; i++) {

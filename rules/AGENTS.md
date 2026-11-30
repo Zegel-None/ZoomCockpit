@@ -10,9 +10,9 @@ When exploring unfamiliar repositories, tracing cross-file hidden dependencies, 
 
 1. **Zoom-0 / Step 1 (`brief` + `locate`)**:
    - Call `brief({ root })` for a repository map, or `brief({ root, focus: "<files or task>", budget: 3000 })` after context compaction / when onboarding onto a large repo.
-   - Call `locate({ root, query, compact: true, withSymbols: true, budget: 4000 })` to surface Okapi BM25 direct matches, zero-lexical-overlap PPR collaborators, and one-hop `[startLine-endLine]` symbol coordinates (auto-falls back to `rg` + BM25 if CBM is unavailable).
-   - Pass `changed: [...]` or `intent: "test" | "impact"` to fuse callers and `<=3`-hop tests directly; pass `anchorMode: "both"` for bidirectional anchor expansion with fallback.
-   - Over MCP, files already opened via `zoom` are automatically downweighted in subsequent `locate` calls (invalidated when edited on disk; pass `includeSeen: true` to opt out). Stop early when `confidence: "low"` is returned.
+   - Call `locate({ root, query, compact: true, withSymbols: true, budget: 4000 })` to surface C-native SQLite FTS5 chunk matches, zero-lexical-overlap Symbol-PPR collaborators, multi-language stacktrace targets, and query-aware `[startLine-endLine]` symbol coordinates via unweighted `RRF(k=60)` (auto-falls back to `rg` / Node-walk + FTS5 if CBM is unavailable).
+   - Pass `changed: [...]` or `intent: "test" | "impact" | "trace"` to fuse callers and `<=3`-hop tests directly; pass `anchorMode: "both"` for bidirectional anchor expansion with fallback.
+   - Over MCP, files already opened via `zoom` are deterministically partitioned behind unseen candidates in subsequent `locate` calls (invalidated when edited on disk; pass `includeSeen: true` to opt out). Stop early when `confidence: "low"` is returned.
 2. **Step 2 (`zoom` with `skeleton: true`)**:
    - Call `zoom({ root, targets: ["path/to/file.ext"], skeleton: true })` to inspect headers, imports, re-exports, and top-level signatures with `[Lstart-Lend]` spans at ~60%–85% lower token cost than reading full files.
    - Omit `skeleton` to inspect full 2-hop inbound/outbound `CALLS` edges (`≈` denotes heuristic inferred edges; verify before assuming hard coupling).

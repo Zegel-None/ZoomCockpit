@@ -9,7 +9,7 @@ import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 
 const VALID_INTENTS = new Set(['auto', 'explore', 'test', 'impact', 'trace']);
-const TEST_INTENT_RE = /\b(?:tests?|unit\s*tests?|pytest|vitest|jest|specs?|regression|failing\s+test)\b|测试|单测|用例/i;
+const TEST_INTENT_RE = /\b(?:pytest|vitest|jest|failing\s+(?:unit\s+)?tests?)\b|^(?:\s*(?:find|locate|where(?:\s+are)?|which|run|show)\s+)?(?:the\s+)?(?:unit\s+)?tests?\b|测试|单测|用例/i;
 const CORMACK_RRF_K = 60;
 const STANDARD_PPR_ALPHA = 0.15;
 

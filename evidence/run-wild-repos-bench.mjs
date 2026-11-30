@@ -7,6 +7,7 @@
 //      node 04-待补外部实验脚手架/run-wild-repos-bench.mjs --clone tiangolo/typer,gin-gonic/gin,colinhacks/zod --k 10
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBenchmarkSuite } from '../bench/nav-eval.mjs';
@@ -14,7 +15,7 @@ import { evaluateSkeletonCorpus } from '../bench/skeleton-eval.mjs';
 import { closeAllCbmHandles, resolveCbmBinary } from '../src/index.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-const CACHE_REPOS_DIR = join(SCRIPT_DIR, '.wild-repos');
+const CACHE_REPOS_DIR = join(tmpdir(), 'zoom-cockpit-wild-repos');
 const RESULTS_DIR = join(SCRIPT_DIR, 'results');
 const FALLBACK_CBM = resolve(SCRIPT_DIR, '..', '..', 'DoneGate', 'donegate-v4', 'workflows', '.deps', '_shared', '.bin', 'codebase-memory-mcp.exe');
 
