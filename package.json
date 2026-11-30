@@ -1,10 +1,10 @@
 {
   "name": "@local/dsh-zoom-cockpit",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Zero-dependency codebase knowledge graph zoom cockpit (CLI, stdio MCP, Codex Desktop plugin, Antigravity native plugin, and DeepSeek Harness native plugin).",
+  "description": "100% local offline hybrid neuro-symbolic codebase knowledge graph & precision AST context engine (CLI, resident stdio MCP, Codex Desktop plugin, Antigravity native plugin, and DeepSeek Harness native plugin).",
   "icon": "./icon.svg",
   "bin": {
     "zoom-cockpit": "./bin/zoom-cockpit.mjs"
@@ -55,5 +55,9 @@
     "@tailwindcss/cli": "^4.3.5",
     "tailwindcss": "^4.3.5",
     "vitest": "^3.0.0"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "onnxruntime-node": "^1.31.1"
   }
 }

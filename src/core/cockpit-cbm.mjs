@@ -8,8 +8,9 @@ import { sha256 } from '../shared/hash.mjs';
 import { readJsonStrict } from '../shared/io.mjs';
 import { applyExportTruthToSymbols, isPhantomHubTarget, kneedleElbowCount, readExportTruth } from './cbm-export-truth.mjs';
 import { buildCallEdgeTrustContext, classifyCallEdge, pickBestCallEdgeTrust } from './cbm-edge-trust.mjs';
-import { CK_CACHE_SCHEMA, computeQuickRepoFingerprint, tryAcquireExclusiveLock } from './cockpit-cache.mjs';
+import { CK_CACHE_SCHEMA, computeQuickRepoFingerprint, touchAndPruneCacheDir, tryAcquireExclusiveLock } from './cockpit-cache.mjs';
 import { closeAllFtsHandles } from './sqlite-fts-engine.mjs';
+import { closeAllVecHandles } from './local-models.mjs';
 
 export { kneedleElbowCount } from './cbm-export-truth.mjs';
 
@@ -82,6 +83,7 @@ export function closeAllCbmHandles() {
   }
   CBM_MEM_CACHE.clear();
   closeAllFtsHandles();
+  closeAllVecHandles();
 }
 
 function readValidSlotReady(readyFile, fp) {
@@ -177,9 +179,11 @@ export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
   const baseDir = process.env.COCKPIT_CBM_CACHE_DIR || process.env.DONEGATE_CBM_CACHE_DIR || join(tmpdir(), `zoom-cockpit-cbm-${CK_CACHE_SCHEMA}`);
   mkdirSync(baseDir, { recursive: true });
   const slotKey = sha256(root).slice(0, 16);
-  const slotDir = join(baseDir, `repo-${slotKey}`);
+  const slotName = `repo-${slotKey}`;
+  touchAndPruneCacheDir(baseDir, { activeName: slotName });
+  const slotDir = join(baseDir, slotName);
   const readyFile = join(slotDir, 'zc-ready.json');
-  const lockPath = join(baseDir, `repo-${slotKey}.lock`);
+  const lockPath = join(baseDir, `${slotName}.lock`);
 
   let ready = readValidSlotReady(readyFile, fp);
   while (!ready) {

@@ -5,14 +5,18 @@ import {
   parseMultiLangStackFrames,
   rankStructuredPathChannel
 } from './stacktrace-signals.mjs';
-import { querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
+import { extractRm3FeedbackTerms, querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
 
 const BODY_CACHE = new Map();
 const BODY_CACHE_MAX = 4096;
 const MAX_BODY_BYTES = 65536;
-const MAX_QUERY_TERMS = 64;
+const MAX_QUERY_TERMS = 112;
 const CORMACK_RRF_K = 60;
 const SEEN_EPSILON = 1e-9;
+
+// GitHub / GitLab Issue template boilerplate lines that previously poisoned VSCode `issueReporterMain.ts` (56.5% false top-5)
+const ISSUE_BOILERPLATE_LINE_RE = /^\s*(?:[-*#>\s]*)(?:vs\s*code\s*version|os\s*version|steps\s+to\s+reproduce|does\s+this\s+issue\s+occur\s+when\s+all\s+extensions\s+are\s+disabled|launch\s+with\s+`?code\s+--disable-extensions`?|--disable-extensions|reproduces\s+without\s+extensions|system\s+info|extensions\s*\(\d+\)|a\/b\s+experiments|additional\s+context|environment\s+information|your\s+environment|bug\s+description|describe\s+the\s+bug|expected\s+behaviou?r|actual\s+behaviou?r|screenshots?|version\s+of\s+[a-z0-9_.-]+)\b.*$/i;
+const AUX_NON_CORE_PATH_RE = /(?:^|\/)(?:docs?|documentation|examples?|samples?|sandbox|galleries|benchmarks?|demos?|testdata|third_party|externals?|attic|website|site|fixtures|migrations\/0\d{3}_[^/]*)(?:\/|$)|\.min\.[cm]?js$/i;
 
 export const BODY_STOP_WORDS = new Set([
   'the', 'a', 'an', 'to', 'of', 'and', 'or', 'for', 'in', 'on', 'at', 'by',
@@ -33,9 +37,69 @@ export const BODY_STOP_WORDS = new Set([
 ]);
 
 const CODE_EXT_SET = new Set([
-  'py', 'pyi', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
-  'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs', 'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala'
+  'py', 'pyi', 'pyx', 'pxd', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
+  'svelte', 'vue', 'astro', 'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs',
+  'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala', 'proto', 'graphql', 'gql', 'sql', 'sh', 'bash', 'cmake'
 ]);
+
+/**
+ * BLIZZARD (Rahman & Roy, FSE 2018) Issue Query Purifier:
+ * Strips GitHub Issue environment/diagnostic template headers, telemetry tables, and raw HTTP URLs
+ * while preserving fenced code blocks, stack traces, inline backtick entities, and bilingual descriptions.
+ */
+export function purifyIssueQuery(rawQuery) {
+  const raw = String(rawQuery || '');
+  if (!raw) return '';
+  const lines = raw.split(/\r?\n/);
+  const kept = [];
+  let inFence = false;
+  let skipTelemetrySection = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence;
+      kept.push(line);
+      continue;
+    }
+    if (inFence) {
+      kept.push(line);
+      continue;
+    }
+    if (/^\s*<details>\s*$/i.test(trimmed) && /system\s+info|extensions|experiments/i.test(lines[i + 1] || '')) {
+      skipTelemetrySection = true;
+      continue;
+    }
+    if (skipTelemetrySection) {
+      if (/^\s*<\/details>\s*$/i.test(trimmed)) skipTelemetrySection = false;
+      continue;
+    }
+    if (ISSUE_BOILERPLATE_LINE_RE.test(trimmed)) continue;
+    // Strip markdown separator rows and raw HTTP URLs that inject repo/org tokens
+    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
+    const urlCleaned = line.replace(/https?:\/\/[^\s)>\]"']+/gi, ' ');
+    kept.push(urlCleaned);
+  }
+  const joined = kept.join('\n').trim();
+  return joined || raw;
+}
+
+export function isSecondaryNonCoreFile(relPath, signals = null, { includeAux = false } = {}) {
+  if (includeAux) return false;
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!AUX_NON_CORE_PATH_RE.test(norm)) return false;
+  const low = norm.toLowerCase();
+  if (signals) {
+    for (const p of signals.explicitPaths || []) {
+      if (low === p || low.endsWith(`/${p}`)) return false;
+    }
+    for (const p of signals.stackFiles || []) {
+      if (low === p || low.endsWith(`/${p}`)) return false;
+    }
+  }
+  return true;
+}
 
 const DEF_SYMBOL_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:async\s+)?(?:def|class|function|func|fn|struct|interface|type|enum|trait|protocol|module|const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
 
@@ -94,7 +158,7 @@ export function tokenizeDualText(rawText, { includeCjkGrams = false, keepMeta = 
 }
 
 export function extractQuerySignals(query) {
-  const raw = String(query || '');
+  const raw = purifyIssueQuery(query);
   const stackFrames = parseMultiLangStackFrames(raw);
   const { explicitPaths, basenames } = extractExplicitPathsAndBasenames(raw);
 
@@ -146,8 +210,14 @@ export function extractQuerySignals(query) {
   const hasStackTrace = isPythonTraceback
     || stackFrames.some((f) => f.lang !== 'diagnostic')
     || stackFiles.length >= 2;
+  const hasCjk = /[\u4e00-\u9fff]/.test(raw);
+  // BLIZZARD query regime: ST (Stack Trace), PE (Program Entities), NL (Natural Language / Cross-Lingual)
+  const regime = hasStackTrace ? 'ST' : (entityWhole.size > 0 ? 'PE' : 'NL');
 
   return {
+    purifiedQuery: raw,
+    regime,
+    hasCjk,
     explicitPaths,
     stackFiles,
     stackFrames,
@@ -287,7 +357,8 @@ function collectDistinctQueryTerms(query) {
 
 export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
   const signals = opts.signals || extractQuerySignals(query);
-  const terms = collectDistinctQueryTerms(query);
+  const purified = signals.purifiedQuery || purifyIssueQuery(query);
+  const terms = collectDistinctQueryTerms(purified);
   const totalFiles = files.length;
   if (totalFiles === 0 || (terms.length === 0 && signals.explicitPaths.length === 0 && signals.stackFiles.length === 0 && signals.basenames.length === 0)) {
     return {
@@ -296,6 +367,7 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
       ranked: [],
       matchedTerms: new Map(),
       functionsByFile: new Map(),
+      idfByTerm: new Map(),
       structuredRanked: [],
       signals,
       maxRaw: 0,
@@ -308,11 +380,65 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
     : null;
   const intent = opts.intent || 'explore';
 
-  // 1. Native SQLite C-engine FTS5 bm25() over AST symbol chunks + file chunks
-  const ftsRes = querySqliteFtsChunks(projectRoot, terms, files, tokenizeDualText, {
+  // 1. Native SQLite C-engine BLUiR 4-Field BM25+ & SDM NEAR() over AST symbol chunks + file chunks
+  let ftsRes = querySqliteFtsChunks(projectRoot, terms, files, tokenizeDualText, {
     fileHeaders: opts.fileHeaders,
-    handle: opts.handle || null
+    handle: opts.handle || null,
+    protectedTerms: signals.entityWhole
   });
+
+  // 1B. Lavrenko-Croft RM3 KL-Divergence Pseudo-Relevance Feedback on NL / indirect queries
+  if (
+    projectRoot
+    && !opts.fileHeaders
+    && opts.enableRm3 !== false
+    && signals.regime !== 'ST'
+    && files.length >= 12
+    && ftsRes.rawByFile.size > 0
+  ) {
+    const initCoreOrder = [...ftsRes.rawByFile.entries()]
+      .filter(([f]) => !isSecondaryNonCoreFile(f, signals, opts))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([f]) => f);
+    if (initCoreOrder.length > 0) {
+      const rm3Terms = extractRm3FeedbackTerms(projectRoot, terms, initCoreOrder, { maxFeedbackTerms: 6 });
+      if (rm3Terms.length > 0) {
+        const expandedRes = querySqliteFtsChunks(projectRoot, [...terms, ...rm3Terms], files, tokenizeDualText, {
+          handle: opts.handle || null,
+          protectedTerms: signals.entityWhole
+        });
+        if (expandedRes.rawByFile.size > 0) {
+          // Fuse initial pass and RM3-expanded pass via unweighted Cormack RRF(k=60)
+          const r1Order = [...ftsRes.rawByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+          const r2Order = [...expandedRes.rawByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+          const r1Map = new Map(r1Order.map(([f], i) => [f, i + 1]));
+          const r2Map = new Map(r2Order.map(([f], i) => [f, i + 1]));
+          const mergedRaw = new Map();
+          for (const f of new Set([...r1Map.keys(), ...r2Map.keys()])) {
+            let rrf = 0;
+            if (r1Map.has(f)) rrf += 1 / (CORMACK_RRF_K + r1Map.get(f));
+            if (r2Map.has(f)) rrf += 1 / (CORMACK_RRF_K + r2Map.get(f));
+            mergedRaw.set(f, rrf + (ftsRes.rawByFile.get(f) || 0) * 1e-7);
+          }
+          const mergedFuncs = new Map(expandedRes.functionsByFile);
+          for (const [f, syms] of ftsRes.functionsByFile.entries()) {
+            if (!mergedFuncs.has(f)) mergedFuncs.set(f, syms);
+          }
+          const mergedMatched = new Map(expandedRes.matchedTerms);
+          for (const [f, mList] of ftsRes.matchedTerms.entries()) {
+            if (mList.length > 0) mergedMatched.set(f, mList);
+          }
+          ftsRes = {
+            rawByFile: mergedRaw,
+            functionsByFile: mergedFuncs,
+            matchedTerms: mergedMatched,
+            idfByTerm: expandedRes.idfByTerm
+          };
+        }
+      }
+    }
+  }
 
   const rawScore = new Map(ftsRes.rawByFile);
   const matchedTerms = new Map(ftsRes.matchedTerms);
@@ -329,11 +455,9 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
     }
   }
 
-  // 3. Structured path / stacktrace channel fused via unweighted Cormack RRF(k=60) when no CBM RRF stage follows
+  // 3. Structured path / stacktrace channel fused via unweighted Cormack RRF(k=60)
   const structuredRanked = rankStructuredPathChannel(files, signals, { intent });
   if (structuredRanked.length > 0) {
-    // Convert rawScore to rank order and fuse with structuredRanked via unweighted RRF(k=60) if rawScore exists,
-    // or use pure reciprocal rank when only structured path matched.
     if (rawScore.size === 0) {
       for (const item of structuredRanked) {
         rawScore.set(item.file, 1 / (CORMACK_RRF_K + item.rank));
@@ -363,6 +487,7 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
       ranked: [],
       matchedTerms,
       functionsByFile: ftsRes.functionsByFile,
+      idfByTerm: ftsRes.idfByTerm,
       structuredRanked,
       signals,
       maxRaw: 0,
@@ -370,16 +495,38 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
     };
   }
 
-  // 4. SERBench deterministic Set-Complement partitioning for excludeFiles (seen read-mask)
-  const unseenEntries = [];
+  // 4. Deterministic 3-Tier Set-Complement Partitioning:
+  //    Tier A: Unseen Core Source Files -> Tier B: Unseen Secondary Aux Files (docs/examples/testdata) -> Tier C: Seen Files
+  const unseenCore = [];
+  const unseenAux = [];
   const seenEntries = [];
   for (const [file, val] of rawScore.entries()) {
     if (!(val > 0)) continue;
-    if (excludeSet && excludeSet.has(file)) seenEntries.push([file, val]);
-    else unseenEntries.push([file, val]);
+    if (excludeSet && excludeSet.has(file)) {
+      seenEntries.push([file, val]);
+    } else if (isSecondaryNonCoreFile(file, signals, opts)) {
+      unseenAux.push([file, val]);
+    } else {
+      unseenCore.push([file, val]);
+    }
   }
-  unseenEntries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  unseenCore.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  unseenAux.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   seenEntries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+  // Place secondary aux files strictly behind unseen core files so docs/examples never steal core Top-10 slots
+  let unseenEntries = unseenCore;
+  if (unseenCore.length > 0 && unseenAux.length > 0) {
+    const minCore = unseenCore[unseenCore.length - 1][1];
+    const maxAux = unseenAux[0][1] || 1;
+    const auxScale = maxAux >= minCore ? (minCore / (maxAux * 4)) : 0.25;
+    unseenEntries = [
+      ...unseenCore,
+      ...unseenAux.map(([f, v]) => [f, v * auxScale])
+    ];
+  } else if (unseenCore.length === 0) {
+    unseenEntries = unseenAux;
+  }
 
   const rawByFile = new Map();
   const scores = new Map();
@@ -395,7 +542,6 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
       rawByFile.set(file, val);
       scores.set(file, val / unseenSum);
     }
-    // Seen files sit strictly behind all unseen files with deterministic infinitesimal tie-break order
     for (let i = 0; i < seenEntries.length; i++) {
       const [file, val] = seenEntries[i];
       const eps = SEEN_EPSILON / (1 + i);
@@ -426,6 +572,7 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
     ranked,
     matchedTerms,
     functionsByFile: ftsRes.functionsByFile,
+    idfByTerm: ftsRes.idfByTerm,
     structuredRanked,
     signals,
     maxRaw,

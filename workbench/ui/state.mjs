@@ -1,6 +1,6 @@
 // Centralized client state and XSS-safe formatting utilities for ZoomCockpit Workbench
 export const appState = {
-  version: '2.1.0',
+  version: '3.0.0',
   cbmAvailable: false,
   workspaces: [],
   externalLedger: null,

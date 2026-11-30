@@ -1,6 +1,6 @@
 {
   "name": "ZoomCockpit",
-  "description": "Zero-dependency codebase knowledge graph progressive zoom engine and live retrieval diagnostic workbench powered by native SQLite FTS5, symbol-level IDF-PPR, and unweighted Reciprocal Rank Fusion.",
+  "description": "100% local offline hybrid neuro-symbolic codebase knowledge graph navigation engine and diagnostic workbench powered by BLUiR 4-field SQLite FTS5, multilingual ONNX embeddings, Symbol-PPR, and RRF.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

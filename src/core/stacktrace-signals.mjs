@@ -3,18 +3,19 @@
 const VENDOR_OR_STDLIB_RE = /(?:^|\/)(?:site-packages|dist-packages|node_modules|vendor|usr\/lib|usr\/local\/lib|lib\/python\d|rustc\/|cargo\/registry|go\/pkg\/mod|internal\/modules|internal\/process)(?:\/|$)|^<(?:anonymous|frozen|eval|internal|native)/i;
 
 const CODE_EXT_SET = new Set([
-  'py', 'pyi', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
-  'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs', 'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala'
+  'py', 'pyi', 'pyx', 'pxd', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
+  'svelte', 'vue', 'astro', 'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs',
+  'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala', 'proto', 'graphql', 'gql', 'sql', 'sh', 'bash', 'cmake'
 ]);
 
 const GENERIC_BASENAMES = new Set([
   '__init__.py', 'index.js', 'index.ts', 'index.mjs', 'index.cjs', 'index.tsx',
   'main.py', 'main.go', 'main.rs', 'main.ts', 'main.js', 'mod.rs', 'lib.rs',
   'setup.py', 'conftest.py', 'utils.py', 'util.py', 'types.ts', 'types.py',
-  'common.py', 'helpers.py', 'base.py', 'init.py', 'app.py', 'config.py'
+  'common.py', 'helpers.py', 'base.py', 'init.py', 'app.py', 'apps.py', 'config.py'
 ]);
 
-const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs|rb|php)$|Tests?\.(?:java|kt|cs|swift|ts|js)$/i;
+const TEST_FILE_RE = /(?:^|\/)(?:tests?|testsrc|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|(^|\/)tests\.py$|_test\.(?:py|go|rs|rb|php)$|(?:^|\/)Test[^/]*\.(?:java|kt|scala)$|Tests?\.(?:java|kt|scala|cs|swift|ts|js)$/i;
 
 const CONTAINER_PREFIXES = [
   'testbed/', 'workspace/', 'workspaces/', 'app/', 'usr/src/app/', 'opt/app/', 'src/app/', 'code/', 'repo/'
@@ -168,8 +169,8 @@ export function parseMultiLangStackFrames(rawText) {
       continue;
     }
 
-    // 10. Compiler / diagnostic file:line[:col] (Go, Rust, C/C++, TS, Python)
-    for (const m of line.matchAll(/(?:^|[\s"'`(])([A-Za-z0-9_./\\-]+\.(?:py|pyi|js|mjs|cjs|ts|tsx|jsx|go|rs|java|kt|rb|php|cs|c|cc|cpp|h|hpp)):(\d+)(?::\d+)?/g)) {
+    // 10. Compiler / diagnostic file:line[:col] (Go, Rust, C/C++, TS, Python, Svelte, Vue)
+    for (const m of line.matchAll(/(?:^|[\s"'`(])([A-Za-z0-9_./\\-]+\.(?:py|pyi|pyx|js|mjs|cjs|ts|tsx|jsx|svelte|vue|astro|go|rs|java|kt|scala|rb|php|cs|c|cc|cpp|h|hpp)):(\d+)(?::\d+)?/g)) {
       pushFrame(m[1], m[2], '', 'diagnostic');
     }
   }

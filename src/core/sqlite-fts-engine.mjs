@@ -4,12 +4,14 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sha256 } from '../shared/hash.mjs';
-import { CK_CACHE_SCHEMA } from './cockpit-cache.mjs';
+import { CK_CACHE_SCHEMA, touchAndPruneCacheDir } from './cockpit-cache.mjs';
 
-const FTS_ENGINE_VERSION = 'zc-fts5-v5';
+const FTS_ENGINE_VERSION = 'zc-fts5-v6';
 const FTS_MEM_HANDLES = new Map();
 const FTS_MEM_MAX = 8;
 const MAX_INDEX_FILE_BYTES = 524288; // 512 KB covers large modules like Django query.py without OOM on minified bundles
+const BM25_PLUS_DELTA = 1.0; // Lv & Zhai (CIKM 2011) lower-bound term presence constant
+const CORMACK_RRF_K = 60;
 
 const LITE_CLASS_RE = /^(\s*)(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|internal|abstract|final|sealed|open|data|partial|static)\s+)*(?:class|struct|interface|trait|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/;
 const LITE_RUST_IMPL_RE = /^(\s*)impl(?:\s*<[^>]*>)?\s+(?:[A-Za-z_][A-Za-z0-9_:<>]*\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)/;
@@ -271,7 +273,7 @@ function loadCbmSymbolsByFile(handle, files) {
   if (!handle?.db || !handle?.project || files.length === 0) return byFile;
   try {
     const rows = handle.db.prepare(
-      "SELECT file_path, name, label, qualified_name, start_line, end_line FROM nodes WHERE project = ? AND label IN ('Function', 'Method', 'Class', 'Struct', 'Interface') AND file_path != '' ORDER BY file_path ASC, start_line ASC"
+      "SELECT file_path, name, label, qualified_name, start_line, end_line FROM nodes WHERE project = ? AND label IN ('Function', 'Method', 'Class', 'Struct', 'Interface', 'Type', 'Trait', 'Enum', 'Route', 'Macro') AND file_path != '' ORDER BY file_path ASC, start_line ASC"
     ).all(handle.project);
     for (const r of rows) {
       const f = String(r.file_path || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -298,7 +300,7 @@ function loadCbmSymbolsByFile(handle, files) {
 }
 
 function initFtsSchema(db) {
-  // Separate homogeneous FTS5 tables prevent tiny 2-line functions from distorting file-level avgdl in bm25()
+  // BLUiR (ASE 2013) 4-field homogeneous file table + separate AST passage table (`symbols_fts`)
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_meta (
       id INTEGER PRIMARY KEY,
@@ -309,7 +311,10 @@ function initFtsSchema(db) {
       is_sentinel INTEGER NOT NULL DEFAULT 0
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-      tokens,
+      path_types,
+      callables,
+      code_body,
+      doc_comments,
       tokenize = 'unicode61 tokenchars ''_'''
     );
     CREATE TABLE IF NOT EXISTS sym_chunks (
@@ -328,16 +333,21 @@ function initFtsSchema(db) {
       tokenize = 'unicode61 tokenchars ''_'''
     );
   `);
+  try {
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS files_vocab USING fts5vocab(files_fts, 'row');");
+  } catch {
+    // Fallback gracefully if a custom SQLite build omits fts5vocab
+  }
 }
 
 function ensurePaddingSentinels(db) {
   const fRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_meta WHERE is_sentinel = 1').get();
   if (Number(fRow?.cnt || 0) < 4) {
     const insFile = db.prepare('INSERT OR IGNORE INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 0, 0, 0, 1)');
-    const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
+    const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
     for (let i = 0; i < 4; i++) {
       const r = insFile.run(`__sentinel_file_${i}__`);
-      if (r.changes > 0) insFileFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+      if (r.changes > 0) insFileFts.run(r.lastInsertRowid, '__zc_inert_sentinel__', '', '__zc_inert_sentinel__', '');
     }
   }
   const sRow = db.prepare('SELECT COUNT(*) AS cnt FROM sym_chunks WHERE is_sentinel = 1').get();
@@ -368,7 +378,9 @@ function openRepoFtsDb(projectRoot) {
   let db = null;
   try {
     mkdirSync(baseDir, { recursive: true });
-    const dbPath = join(baseDir, `fts-${sha256(root).slice(0, 16)}.db`);
+    const dbName = `fts-${sha256(root).slice(0, 16)}.db`;
+    touchAndPruneCacheDir(baseDir, { activeName: dbName });
+    const dbPath = join(baseDir, dbName);
     db = new DatabaseSync(dbPath);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     initFtsSchema(db);
@@ -407,6 +419,73 @@ function buildTokenStream(tokenizeFn, text) {
   return tokenizeFn(text, { includeCjkGrams: true }).join(' ');
 }
 
+const TYPE_SYMBOL_LABELS = new Set(['Class', 'Struct', 'Interface', 'Type', 'Trait', 'Enum']);
+
+/**
+ * Single-pass file tokenizer: splits lines once into comment/doc vs executable code token arrays,
+ * avoiding duplicate full-file regex scanning when constructing both `files_fts` and `symbols_fts`.
+ */
+function buildSinglePassBluirFields(file, lines, spans, tokenizeFn) {
+  const typeNames = [];
+  const callableNames = [];
+  for (const sp of spans) {
+    if (TYPE_SYMBOL_LABELS.has(sp.label)) typeNames.push(sp.name);
+    else callableNames.push(sp.qn || sp.name, sp.name);
+  }
+  const pathTypes = buildTokenStream(tokenizeFn, `${file} ${typeNames.join(' ')}`);
+  const callables = buildTokenStream(tokenizeFn, callableNames.join(' '));
+
+  const lineToks = new Array(lines.length);
+  const codeParts = [];
+  const docParts = [];
+  let inBlockDoc = false;
+  let pyDelim = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      lineToks[i] = '';
+      continue;
+    }
+    const tokStr = buildTokenStream(tokenizeFn, rawLine);
+    lineToks[i] = tokStr;
+    if (!tokStr) continue;
+
+    let isDoc = false;
+    if (inBlockDoc) {
+      isDoc = true;
+      if (pyDelim ? trimmed.includes(pyDelim) : trimmed.includes('*/')) {
+        inBlockDoc = false;
+        pyDelim = '';
+      }
+    } else if (trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('*')) {
+      isDoc = true;
+    } else if (trimmed.startsWith('/*')) {
+      isDoc = true;
+      if (!trimmed.includes('*/')) inBlockDoc = true;
+    } else if (trimmed.startsWith('"""') || trimmed.startsWith("'''")) {
+      isDoc = true;
+      const delim = trimmed.slice(0, 3);
+      if (trimmed.length === 3 || !trimmed.slice(3).includes(delim)) {
+        inBlockDoc = true;
+        pyDelim = delim;
+      }
+    }
+
+    if (isDoc) docParts.push(tokStr);
+    else codeParts.push(tokStr);
+  }
+
+  return {
+    pathTypes,
+    callables,
+    codeBody: codeParts.join(' '),
+    docComments: docParts.join(' '),
+    lineToks
+  };
+}
+
 function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
   const metaRows = db.prepare('SELECT id, file, mtime_ms, size, sym_count FROM file_meta WHERE is_sentinel = 0').all();
   const metaMap = new Map(metaRows.map((r) => [r.file, r]));
@@ -432,7 +511,7 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
   const delFileFts = db.prepare('DELETE FROM files_fts WHERE rowid = ?');
   const delFileMeta = db.prepare('DELETE FROM file_meta WHERE id = ?');
   const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, ?, ?, ?, 0)');
-  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
+  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
 
   const selSymIds = db.prepare('SELECT id FROM sym_chunks WHERE file = ?');
   const delSymFts = db.prepare('DELETE FROM symbols_fts WHERE rowid = ?');
@@ -462,23 +541,28 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
       }
       const lines = raw ? raw.split(/\r?\n/) : [];
       const spans = cbmSymsByFile.get(item.file) || extractLightweightSymbolSpans(lines);
+      const bluir = buildSinglePassBluirFields(item.file, lines, spans, tokenizeFn);
 
       const fileRow = insFileMeta.run(item.file, item.mtimeMs, item.size, spans.length);
-      const fileTokens = buildTokenStream(tokenizeFn, `${item.file}\n${raw}`);
-      insFileFts.run(fileRow.lastInsertRowid, fileTokens);
+      insFileFts.run(fileRow.lastInsertRowid, bluir.pathTypes, bluir.callables, bluir.codeBody, bluir.docComments);
 
       for (const sp of spans) {
         const sLine = Math.max(1, Math.min(lines.length || 1, sp.startLine));
         const eLine = Math.max(sLine, Math.min(lines.length || 1, sp.endLine));
         let ftsEndLine = Math.min(eLine, sLine + 160);
-        if (sp.label === 'Class' || sp.label === 'Struct' || sp.label === 'Interface') {
+        if (TYPE_SYMBOL_LABELS.has(sp.label)) {
           const firstChild = spans.find((ch) => ch.startLine > sp.startLine && ch.startLine <= sp.endLine);
           if (firstChild) {
             ftsEndLine = Math.max(sLine, Math.min(ftsEndLine, firstChild.startLine - 1));
           }
         }
-        const sliceText = lines.slice(sLine - 1, ftsEndLine).join('\n');
-        const chunkTokens = buildTokenStream(tokenizeFn, `${sp.qn} ${sp.name}\n${sliceText}`);
+        const sliceTokens = [];
+        const symHead = buildTokenStream(tokenizeFn, `${sp.qn} ${sp.name}`);
+        if (symHead) sliceTokens.push(symHead);
+        for (let ln = sLine - 1; ln < ftsEndLine; ln++) {
+          if (bluir.lineToks[ln]) sliceTokens.push(bluir.lineToks[ln]);
+        }
+        const chunkTokens = sliceTokens.join(' ');
         if (!chunkTokens) continue;
         const cRow = insSymChunk.run(item.file, sp.name, sp.label, sp.qn, sLine, eLine);
         insSymFts.run(cRow.lastInsertRowid, chunkTokens);
@@ -498,14 +582,15 @@ function buildEphemeralHeadersDb(files, fileHeaders, tokenizeFn) {
   initFtsSchema(db);
   ensurePaddingSentinels(db);
   const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 1, 1, 0, 0)');
-  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, tokens) VALUES (?, ?)');
+  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
   for (const file of files) {
     const hdr = fileHeaders instanceof Map
       ? String(fileHeaders.get(file) || '')
       : String(fileHeaders?.[file] || '');
-    const tokStream = buildTokenStream(tokenizeFn, `${file}\n${hdr}`);
+    const pathToks = buildTokenStream(tokenizeFn, file);
+    const hdrToks = buildTokenStream(tokenizeFn, hdr);
     const r = insFileMeta.run(file);
-    insFileFts.run(r.lastInsertRowid, tokStream);
+    insFileFts.run(r.lastInsertRowid, pathToks, '', hdrToks, hdrToks);
   }
   return db;
 }
@@ -514,35 +599,91 @@ function sanitizeFtsTerm(term) {
   return String(term || '').replace(/"/g, '').trim();
 }
 
+function loadCorpusTermDfMap(db, terms) {
+  const dfMap = new Map();
+  let totalDocs = 0;
+  try {
+    const cntRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_meta WHERE is_sentinel = 0').get();
+    totalDocs = Math.max(1, Number(cntRow?.cnt || 1));
+    if (terms.length > 0) {
+      const placeholders = terms.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT term, doc FROM files_vocab WHERE term IN (${placeholders})`).all(...terms);
+      for (const r of rows) {
+        dfMap.set(String(r.term), Math.max(0, Number(r.doc || 0)));
+      }
+    }
+  } catch {
+    totalDocs = Math.max(1, totalDocs);
+  }
+  return { totalDocs, dfMap };
+}
+
+function selectInformativeQueryTerms(rawItems, db, protectedSet = null) {
+  const dedup = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    const t = sanitizeFtsTerm(typeof item === 'string' ? item : item?.term);
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    dedup.push({
+      term: t,
+      isCompound: Boolean(typeof item === 'object' && item?.isCompound),
+      isCjkGram: Boolean(typeof item === 'object' && item?.isCjkGram),
+      isProtected: Boolean(protectedSet?.has(t)) || Boolean(typeof item === 'object' && item?.isCompound)
+    });
+    if (dedup.length >= 128) break;
+  }
+  if (dedup.length === 0) return { selected: [], idfByTerm: new Map(), totalDocs: 1, dfMap: new Map() };
+
+  const { totalDocs, dfMap } = loadCorpusTermDfMap(db, dedup.map((d) => d.term));
+  const idfByTerm = new Map();
+  const scored = dedup.map((d) => {
+    const df = dfMap.get(d.term) ?? 0;
+    const idf = Math.log(1 + totalDocs / (df + 1));
+    idfByTerm.set(d.term, idf);
+    return { ...d, df, idf };
+  });
+
+  // Prune ultra-ubiquitous repo background noise (df > 60% of repo files) when query is verbose,
+  // while always preserving explicit symbols/compounds and ensuring at least 4 non-gram terms survive.
+  let filtered = scored;
+  if (totalDocs >= 25 && scored.length >= 5) {
+    const nonUbiquitous = scored.filter((d) => d.isProtected || d.df === 0 || (d.df / totalDocs) <= 0.60);
+    if (nonUbiquitous.filter((d) => !d.isCjkGram).length >= 3) {
+      filtered = nonUbiquitous;
+    }
+  }
+
+  // Rank by Corpus IDF rather than query repetition count so specific terms are never truncated on >64-term issues
+  filtered.sort((a, b) => (
+    Number(a.isCjkGram) - Number(b.isCjkGram)
+    || Number(b.isProtected) - Number(a.isProtected)
+    || b.idf - a.idf
+    || a.term.localeCompare(b.term)
+  ));
+
+  return {
+    selected: filtered.slice(0, 64),
+    idfByTerm,
+    totalDocs,
+    dfMap
+  };
+}
+
 /**
- * Queries homogeneous SQLite C-native FTS5 `files_fts` (document-level BM25) and `symbols_fts`
- * (AST function/class passage-level BM25), fusing file-level BM25 with Callan MaxP passage BM25
- * via unweighted Cormack RRF(k=60) when symbol passages exist while preserving exact file BM25 on
- * non-function modules (e.g. config/locale tables).
+ * Queries BLUiR 4-field `files_fts` with Lv & Zhai BM25+(delta=1.0), FTS5 `NEAR()` proximity,
+ * and `symbols_fts` AST passage BM25.
  */
 export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn, opts = {}) {
   const empty = {
     rawByFile: new Map(),
     functionsByFile: new Map(),
-    matchedTerms: new Map()
+    matchedTerms: new Map(),
+    idfByTerm: new Map()
   };
   if (!Array.isArray(files) || files.length === 0 || !Array.isArray(queryTerms) || queryTerms.length === 0) {
     return empty;
   }
-
-  const cleanTerms = [];
-  const seenT = new Set();
-  for (const item of queryTerms) {
-    const t = sanitizeFtsTerm(typeof item === 'string' ? item : item?.term);
-    if (!t || seenT.has(t)) continue;
-    seenT.add(t);
-    cleanTerms.push({
-      term: t,
-      isCjkGram: Boolean(typeof item === 'object' && item?.isCjkGram)
-    });
-    if (cleanTerms.length >= 64) break;
-  }
-  if (cleanTerms.length === 0) return empty;
 
   const hasSyntheticHeaders = Boolean(opts.fileHeaders);
   let ephemeralDb = null;
@@ -560,46 +701,99 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
     }
     if (!db) return empty;
 
+    const { selected: cleanTerms, idfByTerm } = selectInformativeQueryTerms(
+      queryTerms,
+      db,
+      opts.protectedTerms || null
+    );
+    if (cleanTerms.length === 0) return empty;
+
     const fileSet = new Set(files);
     const matchExpr = cleanTerms.map((t) => `"${t.term}"`).join(' OR ');
 
-    // 1. Homogeneous whole-file Okapi BM25 (`files_fts`)
-    const fileRows = db.prepare(`
+    // 1. BLUiR 4-field BM25 + Lv & Zhai BM25+(delta=1.0) lower-bounding against long-file over-penalization
+    const queryFilesSql = `
       SELECT
         m.file AS file,
-        files_fts.tokens AS tokenText,
-        -bm25(files_fts) AS score
+        files_fts.path_types || ' ' || files_fts.callables || ' ' || files_fts.code_body || ' ' || files_fts.doc_comments AS tokenText,
+        -bm25(files_fts, 2.0, 2.0, 1.0, 1.0) AS score
       FROM files_fts
       JOIN file_meta m ON m.id = files_fts.rowid
       WHERE files_fts MATCH ? AND m.is_sentinel = 0
-      ORDER BY bm25(files_fts) ASC, m.file ASC
+      ORDER BY bm25(files_fts, 2.0, 2.0, 1.0, 1.0) ASC, m.file ASC
       LIMIT 1500
-    `).all(matchExpr);
+    `;
+    let fileRows = db.prepare(queryFilesSql).all(matchExpr);
 
-    const rawByFile = new Map();
+    // Zero-candidate prefix fallback: only fires when exact token MATCH returned 0 in-pool files
+    if (!fileRows.some((r) => fileSet.has(r.file))) {
+      const prefixTerms = cleanTerms.filter((t) => !t.isCjkGram && /^[a-z0-9_]{4,}$/i.test(t.term)).slice(0, 16);
+      if (prefixTerms.length > 0) {
+        const prefixExpr = prefixTerms.map((t) => `"${t.term.slice(0, Math.max(4, t.term.length - 2))}"*`).join(' OR ');
+        try {
+          fileRows = db.prepare(queryFilesSql).all(prefixExpr);
+        } catch { /* ignore prefix syntax edge cases */ }
+      }
+    }
+
+    const bluirScoreByFile = new Map();
     const matchedTermsSetByFile = new Map();
     const nonGramTerms = cleanTerms.filter((t) => !t.isCjkGram).map((t) => t.term);
 
     for (const r of fileRows) {
       if (!fileSet.has(r.file)) continue;
-      const score = Number(r.score || 0);
+      let score = Number(r.score || 0);
       if (!(score > 0)) continue;
-      rawByFile.set(r.file, score);
       if (nonGramTerms.length > 0) {
         const padded = ` ${String(r.tokenText || '')} `;
         const hitList = [];
+        let bm25PlusLowerBound = 0;
         for (const t of nonGramTerms) {
           if (padded.includes(` ${t} `)) {
-            hitList.push(t);
-            if (hitList.length >= 8) break;
+            bm25PlusLowerBound += BM25_PLUS_DELTA * (idfByTerm.get(t) || 1);
+            if (hitList.length < 10) hitList.push(t);
           }
         }
+        score += bm25PlusLowerBound;
         if (hitList.length > 0) matchedTermsSetByFile.set(r.file, hitList);
+      }
+      bluirScoreByFile.set(r.file, score);
+    }
+
+    // 2. Metzler & Croft SDM Sequential Proximity channel via native FTS5 `NEAR(t1 t2, 8)`
+    const nearRankByFile = new Map();
+    if (!hasSyntheticHeaders && nonGramTerms.length >= 2) {
+      const nearClauses = [];
+      for (let i = 0; i < Math.min(nonGramTerms.length - 1, 6); i++) {
+        const a = nonGramTerms[i];
+        const b = nonGramTerms[i + 1];
+        if (a.length >= 3 && b.length >= 3 && a !== b) {
+          nearClauses.push(`NEAR("${a}" "${b}", 8)`);
+        }
+      }
+      if (nearClauses.length > 0) {
+        try {
+          const nearRows = db.prepare(`
+            SELECT m.file AS file
+            FROM files_fts
+            JOIN file_meta m ON m.id = files_fts.rowid
+            WHERE files_fts MATCH ? AND m.is_sentinel = 0
+            ORDER BY bm25(files_fts, 2.0, 2.0, 1.0, 1.0) ASC, m.file ASC
+            LIMIT 200
+          `).all(nearClauses.join(' OR '));
+          let nr = 1;
+          for (const row of nearRows) {
+            if (fileSet.has(row.file) && !nearRankByFile.has(row.file)) {
+              nearRankByFile.set(row.file, nr++);
+            }
+          }
+        } catch { /* ignore NEAR parse edge cases */ }
       }
     }
 
-    // 2. Homogeneous AST symbol passage Okapi BM25 (`symbols_fts`) for function-level localization
+    // 3. Homogeneous AST symbol passage Okapi BM25 (`symbols_fts`) for function-level localization & Callan MaxP
     const functionsByFile = new Map();
+    const maxPassageRankByFile = new Map();
     if (!hasSyntheticHeaders) {
       const symRows = db.prepare(`
         SELECT
@@ -641,18 +835,48 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
         }
       }
 
+      const maxPList = [];
       for (const [file, symMap] of symMapByFile.entries()) {
         const sortedSyms = [...symMap.values()].sort(
           (a, b) => b.score - a.score || a.startLine - b.startLine || a.name.localeCompare(b.name)
         );
         functionsByFile.set(file, sortedSyms);
-        if (!rawByFile.has(file) && sortedSyms[0]) {
-          rawByFile.set(file, sortedSyms[0].score);
-        }
+        if (sortedSyms[0]) maxPList.push({ file, score: sortedSyms[0].score });
+      }
+      maxPList.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+      for (let i = 0; i < maxPList.length; i++) {
+        maxPassageRankByFile.set(maxPList[i].file, i + 1);
       }
     }
 
-    return { rawByFile, functionsByFile, matchedTerms: matchedTermsSetByFile };
+    // Fuse BLUiR BM25+, MaxP AST passage rank, and SDM NEAR() proximity via unweighted RRF(k=60) when multi-evidence exists,
+    // or preserve exact continuous BM25+ score on single-channel / synthetic-header queries.
+    const rawByFile = new Map();
+    if (nearRankByFile.size === 0 && maxPassageRankByFile.size === 0) {
+      for (const [f, s] of bluirScoreByFile.entries()) rawByFile.set(f, s);
+    } else {
+      const bluirOrder = [...bluirScoreByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const bluirRank = new Map(bluirOrder.map(([f], i) => [f, i + 1]));
+      const allHitFiles = new Set([
+        ...bluirRank.keys(),
+        ...maxPassageRankByFile.keys(),
+        ...nearRankByFile.keys()
+      ]);
+      for (const f of allHitFiles) {
+        let rrf = 0;
+        const rB = bluirRank.get(f);
+        const rP = maxPassageRankByFile.get(f);
+        const rN = nearRankByFile.get(f);
+        if (rB) rrf += 1 / (CORMACK_RRF_K + rB);
+        if (rP) rrf += 1 / (CORMACK_RRF_K + rP);
+        if (rN) rrf += 1 / (CORMACK_RRF_K + rN);
+        // Tiny deterministic tie-breaker from continuous BM25+ preserves strict within-rank ordering
+        const tieEps = (bluirScoreByFile.get(f) || 0) * 1e-7;
+        rawByFile.set(f, rrf + tieEps);
+      }
+    }
+
+    return { rawByFile, functionsByFile, matchedTerms: matchedTermsSetByFile, idfByTerm };
   } catch {
     return empty;
   } finally {
@@ -660,6 +884,85 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
       try { ephemeralDb.close(); } catch { /* ignore */ }
     }
   }
+}
+
+/**
+ * Lavrenko & Croft (SIGIR 2001) RM3 / KL-Divergence Pseudo-Relevance Feedback over top AST symbol passages:
+ *   KL(w) = P(w | R) * ln( P(w | R) / P(w | C) )
+ * Bridges indirect natural-language or public API terms to internal helper identifiers in <2ms.
+ */
+export function extractRm3FeedbackTerms(projectRoot, existingTerms, topSeedFiles, { maxFeedbackTerms = 8 } = {}) {
+  if (!projectRoot || !Array.isArray(topSeedFiles) || topSeedFiles.length === 0) return [];
+  const repoHandle = openRepoFtsDb(projectRoot);
+  if (!repoHandle?.db) return [];
+  const db = repoHandle.db;
+
+  const existingSet = new Set(
+    (existingTerms || []).map((t) => String(typeof t === 'string' ? t : t?.term || '').toLowerCase()).filter(Boolean)
+  );
+  const seedSlice = topSeedFiles.slice(0, 5);
+
+  try {
+    const placeholders = seedSlice.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT s.file AS file, symbols_fts.tokens AS tokens
+      FROM sym_chunks s
+      JOIN symbols_fts ON symbols_fts.rowid = s.id
+      WHERE s.is_sentinel = 0 AND s.file IN (${placeholders})
+      LIMIT 40
+    `).all(...seedSlice);
+    if (rows.length === 0) return [];
+
+    const fgCounts = new Map();
+    let totalFgTokens = 0;
+    const rankWeightByFile = new Map(seedSlice.map((f, idx) => [f, 1 / (1 + idx)]));
+
+    for (const r of rows) {
+      const docW = rankWeightByFile.get(r.file) || 0.25;
+      const seenInChunk = new Set();
+      for (const tok of String(r.tokens || '').split(/\s+/)) {
+        if (tok.length < 3 || tok.length > 48 || existingSet.has(tok) || /^\d+$/.test(tok)) continue;
+        totalFgTokens += docW;
+        if (!seenInChunk.has(tok)) {
+          seenInChunk.add(tok);
+          fgCounts.set(tok, (fgCounts.get(tok) || 0) + docW);
+        }
+      }
+    }
+    if (fgCounts.size === 0 || totalFgTokens <= 0) return [];
+
+    const candidateToks = [...fgCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 60)
+      .map(([t]) => t);
+    const { totalDocs, dfMap } = loadCorpusTermDfMap(db, candidateToks);
+    if (totalDocs < 5) return [];
+
+    const klScored = [];
+    for (const tok of candidateToks) {
+      const df = dfMap.get(tok) ?? 0;
+      // Feedback terms must exist in corpus and be discriminative (<= 25% of repo files)
+      if (df < 1 || df > Math.max(3, totalDocs * 0.25)) continue;
+      const pFg = (fgCounts.get(tok) || 0) / totalFgTokens;
+      const pBg = (df + 0.5) / (totalDocs + 1);
+      if (pFg <= pBg) continue;
+      const kl = pFg * Math.log(pFg / pBg);
+      klScored.push({ term: tok, kl, idf: Math.log(1 + totalDocs / (df + 1)) });
+    }
+    klScored.sort((a, b) => b.kl - a.kl || a.term.localeCompare(b.term));
+    return klScored.slice(0, maxFeedbackTerms).map((x) => ({
+      term: x.term,
+      isCompound: tokHasUnderscore(x.term),
+      isCjkGram: false,
+      isRm3: true
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function tokHasUnderscore(s) {
+  return s.includes('_');
 }
 
 export function clearRepoFtsCacheDir() {

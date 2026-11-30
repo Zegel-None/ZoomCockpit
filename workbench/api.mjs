@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import {
   analyzeImpactRadar,
   buildFileSkeleton,
+  buildPrecisionContextPack,
+  checkLocalModelsStatus,
   CK_SKIP_DIRS,
   cmdBrief,
   cmdImpact,
@@ -58,7 +60,7 @@ const WORKSPACES = [
   },
   {
     id: 'zoom-cockpit',
-    label: 'zoom-cockpit (Self-Hosted Engine v2.1)',
+    label: 'zoom-cockpit (Self-Hosted Engine v3.0)',
     root: REPO_ROOT,
     defaultFile: 'src/core/cbm-rank.mjs',
     presets: [
@@ -69,24 +71,24 @@ const WORKSPACES = [
         note: 'Locates heterogeneous CSR PageRank and unweighted RRF(k=60) implementation'
       },
       {
-        label: 'Native SQLite FTS5 MaxP Engine',
-        query: 'querySqliteFtsChunks chunks_fts Callan MaxP',
+        label: 'BLUiR 4-Field SQLite FTS5 & RM3',
+        query: 'querySqliteFtsChunks extractRm3FeedbackTerms buildSinglePassBluirFields',
         intent: 'auto',
-        note: 'Locates built-in node:sqlite FTS5 AST-chunk indexer'
+        note: 'Locates single-pass BLUiR 4-field BM25+ & RM3 PRF indexer'
       },
       {
-        label: 'Multi-Language Stacktrace Parser',
-        query: 'parseMultiLangStackFrames rankStructuredPathChannel goroutine',
+        label: 'Local Offline Multilingual ONNX Engine',
+        query: 'searchRepoStaticSemantic rerankCandidatesLocal provisionLocalModels',
         intent: 'auto',
-        note: 'Locates 10-language stack frame parser'
+        note: 'Locates 100% local offline static embedding + INT8 cross-encoder reranker'
       }
     ]
   }
 ];
 
 const EXTERNAL_BENCHMARK_LEDGER = {
-  baselineVersion: 'v2.0.0 (frozen baseline before v2.1 open-architecture upgrade)',
-  upgradedVersion: `v${PKG_VERSION} (ready for local full-dataset verification — see evidence/HANDOFF-v2.1-LOCAL-BENCH.md)`,
+  baselineVersion: 'v2.1.0 (3,953-task empirical baseline across 8 benchmarks)',
+  upgradedVersion: `v${PKG_VERSION} (ready for local full-dataset verification — see evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md)`,
   suites: [
     {
       name: 'SWE-bench Lite (czlll / LocAgent GT, n = 274)',
@@ -144,11 +146,13 @@ function sanitizeRelFile(rootDir, rawTarget) {
 export async function handleApiRequest(method, pathname, searchParams, bodyObj) {
   if (method === 'GET' && pathname === '/api/workspaces') {
     const cbmBin = resolveCbmBinary(REPO_ROOT);
+    const localModels = checkLocalModelsStatus();
     return {
       status: 200,
       body: {
         version: PKG_VERSION,
         cbmAvailable: Boolean(cbmBin),
+        localModelsReady: localModels.ready,
         workspaces: WORKSPACES.map((w) => {
           const files = listWorkspaceFiles(w.root, 200);
           const summary = getCbmGraphSummary(w.root);
@@ -200,7 +204,7 @@ export async function handleApiRequest(method, pathname, searchParams, bodyObj) 
     const includeTests = Boolean(bodyObj?.includeTests);
     const excludeSeen = Array.isArray(bodyObj?.excludeSeen) ? bodyObj.excludeSeen.map(String) : [];
     const changed = Array.isArray(bodyObj?.changed) ? bodyObj.changed.map(String).filter(Boolean) : [];
-    const rerank = Boolean(bodyObj?.rerank);
+    const rerank = typeof bodyObj?.rerank === 'boolean' ? bodyObj.rerank : undefined;
 
     const res = await cmdLocateAsync(ws.root, {
       query,
@@ -253,6 +257,11 @@ export async function handleApiRequest(method, pathname, searchParams, bodyObj) 
     endLine = Math.max(startLine, Math.min(totalLines, Math.min(startLine + 140, endLine)));
 
     const skel = buildFileSkeleton(ws.root, parsed.rel, { maxTokens: 320 });
+    const fallbackPack = !skel
+      ? buildPrecisionContextPack(ws.root, '', [{ file: parsed.rel }], { tokenBudget: 800, maxPrimaryFiles: 1, maxCompanionFiles: 0 })
+      : null;
+    const skelText = skel?.text || fallbackPack?.text || '';
+    const skelTok = skel?.skeletonTokens || fallbackPack?.tokens || 0;
     const sliceLines = [];
     for (let ln = startLine; ln <= endLine; ln++) {
       sliceLines.push({ line: ln, code: allLines[ln - 1] ?? '' });
@@ -267,8 +276,8 @@ export async function handleApiRequest(method, pathname, searchParams, bodyObj) 
         totalLines,
         startLine,
         endLine,
-        skeleton: skel?.text || '',
-        skeletonTokens: skel?.skeletonTokens || 0,
+        skeleton: skelText,
+        skeletonTokens: skelTok,
         slice: sliceLines,
         graphView: graphZoom.stdout || ''
       }

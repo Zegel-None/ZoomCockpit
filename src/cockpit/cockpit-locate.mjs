@@ -1,9 +1,11 @@
 // Task-semantic codebase localization command (SQLite FTS5 + Symbol-Level IDF-PPR + Unweighted Cormack RRF(k=60) + Token budget packer)
 import {
-  analyzeImpactRadar, buildFileSkeleton, buildLightweightRankGraph, estimateTokens, explainRank,
-  extractQuerySignals, getSeedMatchedTerms, getSeedMeta, listAnchorNeighborhood, loadRankGraph,
-  openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesWithApi,
-  resolveLocateCbmTimeoutMs, resolveRerankerConfig, scoreSeeds, scoreSymbolSeeds, searchWithRgFallback
+  analyzeImpactRadar, buildFileSkeleton, buildLightweightRankGraph, buildPrecisionContextPack,
+  checkLocalModelsStatus, estimateTokens, explainRank, extractQuerySignals, getSeedMatchedTerms,
+  getSeedMeta, isLocalModelsRuntimeEnabled, listAnchorNeighborhood, loadRankGraph,
+  openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesLocal,
+  rerankCandidatesWithApi, resolveLocateCbmTimeoutMs, resolveRerankerConfig, scoreSeeds,
+  scoreSymbolSeeds, searchRepoStaticSemantic, searchWithRgFallback
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
@@ -156,11 +158,13 @@ function clRankCandidates(graph, seeds, alpha, k, opts = {}) {
   return rankCandidatesRrf(graph, {
     seeds,
     symbolRanked: opts.symbolRanked || null,
+    semanticRanked: opts.semanticRanked || null,
     signals: opts.signals || null,
     intent: opts.intent || 'explore',
     alpha,
     k,
-    excludeFiles: opts.excludeFiles || null
+    excludeFiles: opts.excludeFiles || null,
+    includeAux: Boolean(opts.includeAux)
   });
 }
 
@@ -319,7 +323,7 @@ function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle
   return clCompactResults(projectRoot, handle, graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget, query, opts);
 }
 
-function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
+function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmptyToSemantic = false } = {}) {
   const t0 = performance.now();
   const adapter = resolveCockpitAdapter(opts.adapter);
   const query = String(opts.query || '').trim();
@@ -356,16 +360,19 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
       if (rg) {
         let rgRanked = rg;
         let liteGraph = null;
-        if (rg.files.length > 0 && rg.files.length <= 2500 && rg.seeds.size > 0) {
+        if (rg.files.length > 0 && rg.files.length <= 2500 && (rg.seeds.size > 0 || deferEmptyToSemantic)) {
           liteGraph = buildLightweightRankGraph(projectRoot, rg.files, { includeTests: intentOpt.includeTests });
-          rgRanked = clRankCandidates(liteGraph, rg.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
-            signals,
-            intent: intentOpt.intent,
-            excludeFiles: opts.excludeSeen
-          });
+          if (rg.seeds.size > 0) {
+            rgRanked = clRankCandidates(liteGraph, rg.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
+              signals,
+              intent: intentOpt.intent,
+              excludeFiles: opts.excludeSeen,
+              includeAux: Boolean(opts.includeAux)
+            });
+          }
         }
         const mergedRg = clMergeChangedImpact(projectRoot, intentOpt.changed, rgRanked, effectiveK, null);
-        if (!mergedRg.topSlice.length) {
+        if (!mergedRg.topSlice.length && !deferEmptyToSemantic) {
           return {
             earlyResponse: opts.compact
               ? compactResponse({ status: 'no_candidates', mode: 'rg_fallback', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1)
@@ -373,8 +380,9 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
           };
         }
         return {
-          adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt, signals,
-          handle: null, graph: liteGraph, seeds: rg.seeds, ranked: mergedRg, isFallback: true,
+          t0, adapter, query, budget: budgetOpt.value, k: kOpt.value, effectiveK, intentOpt, signals,
+          handle: null, graph: liteGraph, candidateFiles: rg.files, symRanked: [],
+          seeds: rg.seeds, ranked: mergedRg, isFallback: true,
           anchorFallback: opts.anchor !== undefined ? 'index_unavailable' : undefined,
           elapsedMs: Number((performance.now() - t0).toFixed(2))
         };
@@ -401,6 +409,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
     includeFts: false,
     stableFtsTies: opts.compact,
     includeTests: intentOpt.includeTests,
+    includeAux: Boolean(opts.includeAux),
     excludeFiles: opts.excludeSeen,
     intent: intentOpt.intent
   });
@@ -409,6 +418,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
         signals,
         stableFtsTies: opts.compact,
         includeTests: intentOpt.includeTests,
+        includeAux: Boolean(opts.includeAux),
         excludeFiles: opts.excludeSeen
       })
     : { ranked: [] };
@@ -417,13 +427,14 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
         symbolRanked: symRes.ranked,
         signals,
         intent: intentOpt.intent,
-        excludeFiles: opts.excludeSeen
+        excludeFiles: opts.excludeSeen,
+        includeAux: Boolean(opts.includeAux)
       })
     : null;
   if (intentOpt.changed.length > 0) {
     ranked = clMergeChangedImpact(projectRoot, intentOpt.changed, ranked, effectiveK, handle);
   }
-  if (!ranked?.topSlice.length) {
+  if (!ranked?.topSlice.length && !deferEmptyToSemantic) {
     return {
       earlyResponse: opts.compact
         ? compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1)
@@ -431,26 +442,33 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
     };
   }
   return {
-    adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt, signals,
-    handle, graph, seeds, ranked, isFallback: false,
+    t0, adapter, query, budget: budgetOpt.value, k: kOpt.value, effectiveK, intentOpt, signals,
+    handle, graph, candidateFiles: graph.files, symRanked: symRes.ranked,
+    seeds, ranked: ranked || { total: 0, topSlice: [], pprSymbolsByFile: new Map() }, isFallback: false,
     elapsedMs: Number((performance.now() - t0).toFixed(2))
   };
 }
 
-function clBuildDiagnostics(projectRoot, plan, trimmedSlice) {
+function clBuildDiagnostics(projectRoot, plan, trimmedSlice, extraMeta = {}) {
   const { query, intentOpt, signals, handle, graph, seeds, ranked, isFallback, elapsedMs } = plan;
   const seedMeta = seeds ? getSeedMeta(seeds) : null;
   const functionsByFile = seedMeta?.functionsByFile || null;
   const pprSymbolsByFile = ranked?.pprSymbolsByFile || null;
+  const modelStatus = checkLocalModelsStatus();
 
   return {
     engine: isFallback ? (graph ? 'fts5_repomap_lite' : 'fts5_rg_fallback') : 'cbm_symbol_ppr_fts5',
     intent: intentOpt.intent,
+    regime: signals?.regime || 'NL',
     includeTests: intentOpt.includeTests,
     elapsedMs: elapsedMs ?? 0,
     indexedFiles: graph?.files?.length || trimmedSlice.length,
     indexedSymbols: graph?.symGraph?.symNodes?.length || 0,
+    localModelsReady: modelStatus.ready,
+    semanticModel: extraMeta.semanticModel || null,
+    rerankModel: extraMeta.rerankModel || null,
     signals: {
+      regime: signals?.regime || 'NL',
       hasStackTrace: Boolean(signals?.hasStackTrace),
       explicitPaths: signals?.explicitPaths || [],
       stackFiles: signals?.stackFiles || [],
@@ -474,8 +492,10 @@ function clBuildDiagnostics(projectRoot, plan, trimmedSlice) {
         channels: item.channels || {
           ftsRank: idx + 1,
           symbolRank: null,
+          semanticRank: null,
           graphRank: null,
           structuredRank: null,
+          companionRank: null,
           ppr: 0
         },
         matchedTerms: exp.seedTerms.slice(0, 6),
@@ -486,11 +506,39 @@ function clBuildDiagnostics(projectRoot, plan, trimmedSlice) {
   };
 }
 
+function clAttachContextPackIfRequested(res, projectRoot, plan, opts, trimmedSlice) {
+  if (!opts.contextPack || res.exitCode !== 0 || !trimmedSlice.length) return res;
+  const seedMeta = plan.seeds ? getSeedMeta(plan.seeds) : null;
+  const packBudget = opts.budget !== undefined ? Math.max(1200, Number(opts.budget) || 4000) : 3600;
+  const pack = buildPrecisionContextPack(projectRoot, plan.query, trimmedSlice, {
+    handle: plan.handle,
+    functionsByFile: seedMeta?.functionsByFile || null,
+    pprSymbolsByFile: plan.ranked?.pprSymbolsByFile || null,
+    tokenBudget: packBudget
+  });
+  if (!pack) return res;
+  if (opts.compact || opts.json) {
+    try {
+      const parsed = JSON.parse(res.stdout);
+      parsed.contextPack = pack;
+      const stdout = opts.compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2);
+      return { ...res, stdout, contextPack: pack };
+    } catch {
+      return { ...res, contextPack: pack };
+    }
+  }
+  return {
+    ...res,
+    stdout: `${res.stdout}\n\n${pack.text}`,
+    contextPack: pack
+  };
+}
+
 function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
   const { adapter, query, budget, k, intentOpt, handle, graph, seeds, ranked, isFallback, anchorFallback } = plan;
   const trimmedSlice = ranked.topSlice.slice(0, k);
   const trimmedRanked = { ...ranked, topSlice: trimmedSlice };
-  const diagnosticsObj = opts.diagnostics ? { diagnostics: clBuildDiagnostics(projectRoot, plan, trimmedSlice) } : {};
+  const diagnosticsObj = opts.diagnostics ? { diagnostics: clBuildDiagnostics(projectRoot, plan, trimmedSlice, extraMeta) } : {};
 
   if (isFallback) {
     const compactExtra = {
@@ -501,7 +549,7 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
     };
     if (opts.compact) {
       const res = clCompactResults(projectRoot, null, graph, seeds, trimmedRanked, budget, query, opts, compactExtra);
-      return { ...res, ...diagnosticsObj };
+      return clAttachContextPackIfRequested({ ...res, ...diagnosticsObj }, projectRoot, plan, opts, trimmedSlice);
     }
     const skelMaxTok = clResolveSkeletonBudget(budget);
     const candidates = trimmedRanked.topSlice.map((item) => {
@@ -523,14 +571,16 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
       return { exitCode: 3, stderr: `参数错误：--budget ${budget} 过小，无法容纳 1 个降级候选。` };
     }
     const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
-    if (!opts.json) return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
-    return { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
+    const rawOut = !opts.json
+      ? { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj }
+      : { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
+    return clAttachContextPackIfRequested(rawOut, projectRoot, plan, opts, trimmedSlice);
   }
 
   const extraCompact = { ...(intentOpt.intent !== 'explore' ? { intent: intentOpt.intent } : {}), ...extraMeta };
   if (opts.compact) {
     const res = clCompactResults(projectRoot, handle, graph, seeds, trimmedRanked, budget, query, opts, extraCompact);
-    return { ...res, ...diagnosticsObj };
+    return clAttachContextPackIfRequested({ ...res, ...diagnosticsObj }, projectRoot, plan, opts, trimmedSlice);
   }
 
   const skelMaxTok = clResolveSkeletonBudget(budget);
@@ -551,10 +601,10 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
 
   const seedList = [...seeds.entries()].filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f]) => f);
   const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
-  if (!opts.json) {
-    return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj };
-  }
-  return { exitCode: 0, stdout: JSON.stringify({ query, ...extraMeta, seeds: seedList, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj };
+  const rawOut = !opts.json
+    ? { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj }
+    : { exitCode: 0, stdout: JSON.stringify({ query, ...extraMeta, seeds: seedList, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj };
+  return clAttachContextPackIfRequested(rawOut, projectRoot, plan, opts, trimmedSlice);
 }
 
 export function cmdLocate(projectRoot, opts = {}) {
@@ -564,19 +614,94 @@ export function cmdLocate(projectRoot, opts = {}) {
 }
 
 export async function cmdLocateAsync(projectRoot, opts = {}) {
-  const cfg = resolveRerankerConfig(opts);
-  if (!cfg.enabled) return cmdLocate(projectRoot, opts);
-  const plan = clComputeLocatePlan(projectRoot, opts, cfg.topN);
+  const extCfg = resolveRerankerConfig(opts);
+  const localEnabled = isLocalModelsRuntimeEnabled(opts);
+  const modelStatus = localEnabled ? checkLocalModelsStatus() : { ready: false, staticEmbed: { ready: false }, crossReranker: { ready: false } };
+  const useSemanticRecall = Boolean(localEnabled && modelStatus.staticEmbed.ready && opts.semanticRecall !== false);
+  const useLocalRerank = Boolean(localEnabled && modelStatus.crossReranker.ready && opts.rerank !== false);
+  const useExternalRerank = Boolean(extCfg.enabled && (opts.rerankerUrl || process.env.COCKPIT_RERANKER_URL));
+
+  if (!useSemanticRecall && !useLocalRerank && !useExternalRerank) {
+    return cmdLocate(projectRoot, opts);
+  }
+
+  const poolK = (useLocalRerank || useExternalRerank)
+    ? Math.max(25, Number(opts.rerankTop) || (useExternalRerank ? extCfg.topN : 20))
+    : 30;
+  const plan = clComputeLocatePlan(projectRoot, opts, poolK, { deferEmptyToSemantic: useSemanticRecall });
   if (plan.earlyResponse) return plan.earlyResponse;
-  const rr = await rerankCandidatesWithApi(projectRoot, plan.query, plan.ranked.topSlice, {
-    ...opts,
-    rerank: true,
-    rerankTop: cfg.topN,
-    handle: plan.handle
-  });
-  const nextPlan = { ...plan, ranked: { ...plan.ranked, topSlice: rr.candidates } };
-  const extraMeta = rr.applied
-    ? { reranked: true, rerankModel: rr.model }
-    : (rr.rerankFallbackReason ? { rerankFallbackReason: rr.rerankFallbackReason } : {});
+
+  let activeRanked = plan.ranked;
+  const extraMeta = {};
+
+  // Stage 2B: 100% Local Offline Multilingual Static Embedding Recall (`potion-multilingual-128m-onnx`)
+  if (useSemanticRecall && Array.isArray(plan.candidateFiles) && plan.candidateFiles.length > 0) {
+    const semRes = await searchRepoStaticSemantic(
+      projectRoot,
+      plan.signals?.purifiedQuery || plan.query,
+      plan.candidateFiles,
+      { excludeFiles: opts.excludeSeen, topK: 120 }
+    );
+    if (semRes.applied && semRes.ranked.length > 0) {
+      extraMeta.semanticModel = semRes.model;
+      let fused = clRankCandidates(plan.graph, plan.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, plan.effectiveK, {
+        symbolRanked: plan.symRanked,
+        semanticRanked: semRes.ranked,
+        signals: plan.signals,
+        intent: plan.intentOpt.intent,
+        excludeFiles: opts.excludeSeen,
+        includeAux: Boolean(opts.includeAux)
+      });
+      if (plan.intentOpt.changed.length > 0) {
+        fused = clMergeChangedImpact(projectRoot, plan.intentOpt.changed, fused, plan.effectiveK, plan.handle);
+      }
+      activeRanked = fused;
+    }
+  }
+
+  if (!activeRanked?.topSlice?.length) {
+    return opts.compact
+      ? compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, plan.budget, 1)
+      : clNoSeedResponse(plan.query, Boolean(opts.json));
+  }
+
+  // Stage 4: Cross-Encoder Reranking (Local ONNX INT8 default when installed, or explicit external endpoint)
+  if (useExternalRerank) {
+    const rr = await rerankCandidatesWithApi(projectRoot, plan.query, activeRanked.topSlice, {
+      ...opts,
+      rerank: true,
+      rerankTop: extCfg.topN,
+      handle: plan.handle
+    });
+    activeRanked = { ...activeRanked, topSlice: rr.candidates };
+    if (rr.applied) {
+      extraMeta.reranked = true;
+      extraMeta.rerankModel = rr.model;
+    } else if (rr.rerankFallbackReason) {
+      extraMeta.rerankFallbackReason = rr.rerankFallbackReason;
+    }
+  } else if (useLocalRerank) {
+    const rr = await rerankCandidatesLocal(
+      projectRoot,
+      plan.signals?.purifiedQuery || plan.query,
+      activeRanked.topSlice,
+      {
+        ...opts,
+        rerankTop: Number(opts.rerankTop) || 20,
+        handle: plan.handle
+      }
+    );
+    activeRanked = { ...activeRanked, topSlice: rr.candidates };
+    if (rr.applied) {
+      extraMeta.reranked = true;
+      extraMeta.rerankModel = rr.model;
+    }
+  }
+
+  const nextPlan = {
+    ...plan,
+    ranked: activeRanked,
+    elapsedMs: Number((performance.now() - plan.t0).toFixed(2))
+  };
   return clRenderLocatePlan(projectRoot, nextPlan, opts, extraMeta);
 }

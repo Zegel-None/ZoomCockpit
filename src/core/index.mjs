@@ -1,4 +1,4 @@
-// ZoomCockpit L1 核心原语统一门面（零外部依赖、零特定宿主耦合）
+// ZoomCockpit L1 核心原语统一门面（100% 本地离线、零特定宿主耦合）
 export * from './cockpit-cache.mjs';
 export * from './cbm-export-truth.mjs';
 export * from './cbm-edge-trust.mjs';
@@ -7,11 +7,14 @@ export * from './stacktrace-signals.mjs';
 export * from './sqlite-fts-engine.mjs';
 export * from './body-bm25.mjs';
 export * from './cbm-rank-terms.mjs';
+export * from './ts-monorepo-resolver.mjs';
 export * from './repomap-lite.mjs';
 export * from './cbm-rank.mjs';
 export * from './rg-fallback.mjs';
 export * from './rerank-pack.mjs';
 export * from './reranker-client.mjs';
+export * from './local-models.mjs';
+export * from './context-pack.mjs';
 export * from './js-mask-lexer.mjs';
 export * from './cbm-skeleton.mjs';
 export * from './view-budget.mjs';

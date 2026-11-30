@@ -1,9 +1,10 @@
-// codebase-memory-mcp (MIT) 图谱引擎自检与一键下载安装器（零外部依赖，<= 150 行）
+// codebase-memory-mcp (MIT) 图谱引擎 + 100% 本地离线双模型（国内镜像竞速 + 离线目录导入）安装与自检器
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isRunnableCbmBinary, resolveCbmBinary } from './core/cockpit-cbm.mjs';
+import { checkLocalModelsStatus, provisionLocalModels, resolveOptimalExecutionDevice } from './core/local-models.mjs';
 
 const CBM_REPO = 'DeusData/codebase-memory-mcp';
 
@@ -17,27 +18,36 @@ export function resolveCbmReleaseAsset(platform = process.platform, arch = proce
   return null;
 }
 
-export function checkCbmStatus(projectRoot = process.cwd()) {
+export function checkCbmStatus(projectRoot = process.cwd(), { modelsDir = null } = {}) {
   const bin = resolveCbmBinary(projectRoot);
+  const localModels = checkLocalModelsStatus(modelsDir);
+  const hardware = resolveOptimalExecutionDevice();
   if (!bin) {
-    return { installed: false, binaryPath: null, hint: '运行 zoom-cockpit setup 自动下载 MIT 协议 codebase-memory-mcp 图谱引擎' };
+    return {
+      installed: false,
+      binaryPath: null,
+      localModels,
+      hardware,
+      hint: '运行 zoom-cockpit setup 自动安装 MIT 图谱引擎与本地多语言量化 ONNX 模型（自动国内镜像竞速）'
+    };
   }
-  return { installed: true, binaryPath: bin, hint: 'codebase-memory-mcp 已就绪' };
+  return {
+    installed: true,
+    binaryPath: bin,
+    localModels,
+    hardware,
+    hint: localModels.ready ? 'codebase-memory-mcp 与本地离线 ONNX 模型均已就绪' : 'codebase-memory-mcp 已就绪（运行 zoom-cockpit setup 下载本地离线 ONNX 模型）'
+  };
 }
 
-export async function runSetupCbm({ projectRoot = process.cwd(), checkOnly = false, targetDir = null, json = false } = {}) {
+async function ensureCbmInstalled(projectRoot, targetDir) {
   const status = checkCbmStatus(projectRoot);
-  if (checkOnly) {
-    const out = json ? JSON.stringify(status, null, 2) : (status.installed ? `已就绪：${status.binaryPath}` : `未检测到 codebase-memory-mcp（${status.hint}）`);
-    return { exitCode: status.installed ? 0 : 1, stdout: out };
-  }
   if (status.installed && !targetDir) {
-    const out = json ? JSON.stringify(status, null, 2) : `codebase-memory-mcp 已就绪：${status.binaryPath}`;
-    return { exitCode: 0, stdout: out };
+    return { ok: true, binaryPath: status.binaryPath, source: 'cached' };
   }
   const spec = resolveCbmReleaseAsset();
   if (!spec) {
-    return { exitCode: 2, stderr: `当前平台暂不支持自动下载：${process.platform}-${process.arch}，请从 https://github.com/${CBM_REPO}/releases 手动下载并放入 PATH。` };
+    return { ok: false, stderr: `当前平台暂不支持自动下载：${process.platform}-${process.arch}，请从 https://github.com/${CBM_REPO}/releases 手动下载并放入 PATH。` };
   }
   const destDir = targetDir ? resolve(targetDir) : join(homedir(), '.cache', 'zoom-cockpit', 'bin');
   mkdirSync(destDir, { recursive: true });
@@ -45,26 +55,85 @@ export async function runSetupCbm({ projectRoot = process.cwd(), checkOnly = fal
   const url = `https://github.com/${CBM_REPO}/releases/latest/download/${spec.asset}`;
   const resp = await fetch(url, { redirect: 'follow' });
   if (!resp.ok) {
-    return { exitCode: 2, stderr: `下载失败（HTTP ${resp.status}）：${url}` };
+    return { ok: false, stderr: `下载失败（HTTP ${resp.status}）：${url}` };
   }
   writeFileSync(archivePath, Buffer.from(await resp.arrayBuffer()));
   const extRun = spawnSync('tar', ['-xf', archivePath, '-C', destDir], { encoding: 'utf8', windowsHide: true });
   try { rmSync(archivePath, { force: true }); } catch { /* ignore */ }
   if (extRun.status !== 0) {
-    return { exitCode: 2, stderr: `解压失败：${extRun.stderr || '请确认系统内置 tar 可用'}` };
+    return { ok: false, stderr: `解压失败：${extRun.stderr || '请确认系统内置 tar 可用'}` };
   }
   const binPath = join(destDir, spec.exe);
   if (!existsSync(binPath)) {
-    return { exitCode: 2, stderr: `解压后未找到二进制：${binPath}` };
+    return { ok: false, stderr: `解压后未找到二进制：${binPath}` };
   }
   if (process.platform !== 'win32') {
     try { chmodSync(binPath, 0o755); } catch { /* ignore */ }
   }
   if (!isRunnableCbmBinary(binPath)) {
-    return { exitCode: 2, stderr: `二进制自检失败（无法在当前系统加载执行）：${binPath}` };
+    return { ok: false, stderr: `二进制自检失败（无法在当前系统加载执行）：${binPath}` };
   }
   const probe = spawnSync(binPath, ['--version'], { input: '', encoding: 'utf8', timeout: 3000, windowsHide: true });
   const version = !probe.error && probe.status === 0 ? String(probe.stdout || '').trim() : '';
-  const payload = { installed: true, binaryPath: binPath, source: url, ...(version ? { version } : {}) };
-  return { exitCode: 0, stdout: json ? JSON.stringify(payload, null, 2) : `安装成功：${binPath}` };
+  return { ok: true, binaryPath: binPath, source: url, ...(version ? { version } : {}) };
+}
+
+export async function runSetupCbm({
+  projectRoot = process.cwd(),
+  checkOnly = false,
+  targetDir = null,
+  modelsDir = null,
+  offlineModelDir = null,
+  mirror = null,
+  skipModels = false,
+  json = false
+} = {}) {
+  const status = checkCbmStatus(projectRoot, { modelsDir });
+  if (checkOnly) {
+    const modelsMsg = status.localModels.ready
+      ? `本地 ONNX 模型：已就绪 (${status.localModels.modelsDir})`
+      : `本地 ONNX 模型：未安装（运行 zoom-cockpit setup 自动经国内镜像下载，或 --model-dir 离线导入）`;
+    const out = json
+      ? JSON.stringify(status, null, 2)
+      : `${status.installed ? `CBM 图谱引擎：已就绪 (${status.binaryPath})` : `CBM 图谱引擎：未检测到（${status.hint}）`}\n${modelsMsg}`;
+    return { exitCode: status.installed ? 0 : 1, stdout: out };
+  }
+
+  const cbmRes = await ensureCbmInstalled(projectRoot, targetDir);
+  if (!cbmRes.ok) {
+    return { exitCode: 2, stderr: cbmRes.stderr };
+  }
+
+  let modelRes = { ok: true, skipped: true, status: checkLocalModelsStatus(modelsDir) };
+  if (!skipModels) {
+    modelRes = await provisionLocalModels({
+      targetModelsDir: modelsDir,
+      offlineSourceDir: offlineModelDir,
+      preferredMirror: mirror
+    });
+  }
+
+  const payload = {
+    installed: true,
+    binaryPath: cbmRes.binaryPath,
+    cbmSource: cbmRes.source,
+    ...(cbmRes.version ? { version: cbmRes.version } : {}),
+    localModels: modelRes.status,
+    modelsReady: Boolean(modelRes.status?.ready),
+    modelsSource: modelRes.source || null,
+    hardware: resolveOptimalExecutionDevice(),
+    ...(modelRes.error ? { modelsWarning: modelRes.error } : {})
+  };
+
+  if (!modelRes.ok && offlineModelDir) {
+    return { exitCode: 2, stderr: modelRes.error, stdout: json ? JSON.stringify(payload, null, 2) : '' };
+  }
+
+  const textLines = [
+    `CBM 图谱引擎就绪：${cbmRes.binaryPath}`,
+    modelRes.status?.ready
+      ? `本地离线双模型就绪：${modelRes.status.modelsDir} (${modelRes.source || 'cached'})`
+      : `提示：本地 ONNX 模型暂未就绪（运行时将自动使用 AST+FTS5 符号混合引擎；稍后可重试 setup 或使用 --model-dir 离线导入）：${modelRes.error || 'skipped'}`
+  ];
+  return { exitCode: 0, stdout: json ? JSON.stringify(payload, null, 2) : textLines.join('\n') };
 }

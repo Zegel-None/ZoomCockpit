@@ -7,12 +7,14 @@ import { CK_SKIP_DIRS } from './cockpit-cache.mjs';
 import {
   BODY_STOP_WORDS,
   extractQuerySignals,
+  isSecondaryNonCoreFile,
+  purifyIssueQuery,
   scoreBodyBm25,
   tokenizeDualText
 } from './body-bm25.mjs';
 
-const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|pyi|go|rs|java|kt|kts|rb|php|c|cpp|cc|cxx|h|hpp|cs|swift|scala)$/i;
-const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|\.d\.[cm]?ts$|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
+const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|svelte|vue|astro|py|pyi|pyx|pxd|go|rs|java|kt|kts|rb|php|c|cpp|cc|cxx|h|hpp|cs|swift|scala|proto|graphql|gql|sql|sh|bash|cmake)$/i;
+const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|testsrc|testing|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|\.d\.[cm]?ts$|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|(^|\/)tests\.py$|_test\.(?:py|go|rs)$|(?:^|\/)Test[^/]*\.(?:java|kt|scala)$|[^/]*Tests?\.(?:java|kt|scala|cs|swift)$/i;
 const SEED_TERMS_MAP = new WeakMap();
 const SEED_META_MAP = new WeakMap();
 const CORMACK_RRF_K = 60;
@@ -43,7 +45,7 @@ export function getSeedMeta(seeds) {
 }
 
 export function tokenizeRankQuery(query) {
-  const raw = String(query || '');
+  const raw = purifyIssueQuery(query);
   const termMap = new Map();
   for (const item of tokenizeDualText(raw, { includeCjkGrams: true, keepMeta: true })) {
     if (BODY_STOP_WORDS.has(item.term)) continue;
@@ -67,6 +69,18 @@ export function collectRankCandidateFiles(projectRoot, handle, opts = {}) {
       "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
     ).all(handle.project);
     const indexed = rows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter(filterFn);
+    // Supplement CBM File nodes with unindexed framework files (e.g. .svelte / .vue / .proto) if repo has them
+    if (indexed.length > 0 && projectRoot && existsSync(projectRoot)) {
+      const seenSet = new Set(indexed);
+      for (const abs of walk(projectRoot, { skipDirs: CK_SKIP_DIRS }).files) {
+        const rel = relative(projectRoot, abs).split(sep).join('/');
+        if (!seenSet.has(rel) && /\.(?:svelte|vue|astro|proto|graphql|gql|sql|pyx)$/i.test(rel) && filterFn(rel)) {
+          seenSet.add(rel);
+          indexed.push(rel);
+        }
+      }
+      return indexed.sort();
+    }
     if (indexed.length > 0) return indexed;
   }
   if (!projectRoot || !existsSync(projectRoot)) return [];
@@ -110,7 +124,7 @@ function queryExactSymbolRanks(handle, entities, fileSet, totalFiles) {
     if (!ent) continue;
     try {
       const rows = handle.db.prepare(
-        "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND lower(name) = ? AND label IN ('Function', 'Method', 'Class', 'Interface', 'Type', 'Struct') AND file_path != '' ORDER BY file_path ASC LIMIT 60"
+        "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND lower(name) = ? AND label IN ('Function', 'Method', 'Class', 'Interface', 'Type', 'Struct', 'Trait', 'Enum', 'Route', 'Macro') AND file_path != '' ORDER BY file_path ASC LIMIT 60"
       ).all(handle.project, ent);
       const hits = [];
       for (const r of rows) {
@@ -146,8 +160,7 @@ export function scoreSymbolSeeds(handle, query, files, opts = {}) {
     ? new Set([...opts.excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
     : null;
 
-  // Strictly score exact AST symbol definitions (`Function`, `Method`, `Class`, `Interface`, `Type`, `Struct`)
-  // so generic subwords do not double-vote across both `chunks_fts` and `symbol` channels in RRF(k=60).
+  // Strictly score exact AST symbol definitions so generic subwords do not double-vote across channels
   const exactRanks = queryExactSymbolRanks(handle, [...signals.entityWhole].slice(0, 24), fileSet, totalFiles);
   const rrfMap = new Map();
   for (const { file, rank } of exactRanks) {
@@ -155,14 +168,20 @@ export function scoreSymbolSeeds(handle, query, files, opts = {}) {
   }
   if (rrfMap.size === 0) return { scores: new Map(), rawByFile: new Map(), ranked: [] };
 
-  const unseen = [];
+  const unseenCore = [];
+  const unseenAux = [];
   const seen = [];
   for (const [f, val] of rrfMap.entries()) {
     if (excludeSet && excludeSet.has(f)) seen.push([f, val]);
-    else unseen.push([f, val]);
+    else if (isSecondaryNonCoreFile(f, signals, opts)) unseenAux.push([f, val]);
+    else unseenCore.push([f, val]);
   }
-  unseen.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  unseenCore.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  unseenAux.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   seen.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const unseen = unseenCore.length > 0 && unseenAux.length > 0
+    ? [...unseenCore, ...unseenAux.map(([f, v]) => [f, v * 0.25])]
+    : (unseenCore.length > 0 ? unseenCore : unseenAux);
 
   const rawByFile = new Map();
   const scores = new Map();
@@ -220,7 +239,9 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
     excludeFiles: opts.excludeFiles,
     ftsByTerm: ftsByTerm.size > 0 ? ftsByTerm : null,
     handle,
-    intent: opts.intent || 'explore'
+    intent: opts.intent || 'explore',
+    includeAux: Boolean(opts.includeAux),
+    includeTests: Boolean(opts.includeTests)
   });
   if (bm25.scores.size === 0) return new Map();
   SEED_TERMS_MAP.set(bm25.scores, bm25.matchedTerms);
@@ -230,6 +251,7 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
     termCount: bm25.termCount,
     ranked: bm25.ranked,
     functionsByFile: bm25.functionsByFile,
+    idfByTerm: bm25.idfByTerm,
     structuredRanked: bm25.structuredRanked,
     signals: bm25.signals
   });

@@ -5,23 +5,26 @@ import { cmdBrief, cmdZoom } from './cockpit-commands.mjs';
 import { cmdLocate, cmdLocateAsync } from './cockpit-locate.mjs';
 import { cmdCockpitImpact } from './cockpit-impact.mjs';
 import { startCockpitMcp } from './cockpit-mcp.mjs';
-import { resolveRerankerConfig } from '../core/index.mjs';
 import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 
-const BOOL_FLAGS = new Set(['json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source', 'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests', 'with-symbols', 'rerank', 'no-rerank']);
+const BOOL_FLAGS = new Set([
+  'json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source',
+  'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests',
+  'include-aux', 'context-pack', 'with-symbols', 'rerank', 'no-rerank', 'skip-models'
+]);
 
 export const STANDALONE_HELP = [
-  'ZoomCockpit · 零依赖代码知识图谱三级按需变焦驾驶舱（CLI + stdio MCP + 宿主原生插件）',
+  'ZoomCockpit · 100% 本地离线代码知识图谱与混合神经符号三级变焦驾驶舱（CLI + 常驻 stdio MCP + 宿主原生插件）',
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
   '  brief [--focus <文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口或任务焦点地图',
-  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank [--rerank-top <n>]]',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--include-aux] [--context-pack] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank|--no-rerank [--rerank-top <n>]]',
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
   '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json|--compact]  分析多跳调用链与关联单测命令',
-  '  setup [--check] [--dir <安装目录>] [--json]              检测或自动安装 MIT 图谱引擎 codebase-memory-mcp',
-  '  mcp [--root <仓库路径>] [--require-root]                 启动零依赖 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
+  '  setup [--check] [--dir <安装目录>] [--models-dir <模型缓存目录>] [--model-dir <离线模型源目录>] [--mirror <镜像URL>] [--skip-models] [--json]  检测或自动安装 CBM 图谱引擎与本地多语言量化 ONNX 双模型',
+  '  mcp [--root <仓库路径>] [--require-root]                 启动常驻热内存 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
 ].join('\n');
 
 export function parseStandaloneArgs(argv) {
@@ -76,6 +79,8 @@ function buildLocateOpts(flags, pos, adapter) {
     changed,
     excludeSeen,
     includeTests: Boolean(flags['include-tests']),
+    includeAux: Boolean(flags['include-aux']),
+    contextPack: Boolean(flags['context-pack']),
     withSymbols: Boolean(flags['with-symbols']),
     rerank,
     rerankTop: flags['rerank-top']
@@ -135,10 +140,8 @@ export function dispatchCockpitCommandAsync(argv, defaultRoot = process.cwd(), e
   if (pos[0] === 'locate' && !flags.help) {
     const adapter = buildStandaloneAdapter(extraOpts.adapter);
     const locateOpts = buildLocateOpts(flags, pos, adapter);
-    if (resolveRerankerConfig(locateOpts).enabled) {
-      const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
-      return cmdLocateAsync(root, locateOpts);
-    }
+    const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
+    return cmdLocateAsync(root, locateOpts);
   }
   return dispatchCockpitCommand(argv, defaultRoot, extraOpts);
 }
@@ -147,7 +150,16 @@ export async function runCliMain(argv = process.argv.slice(2)) {
   const { flags, pos } = parseStandaloneArgs(argv);
   const root = resolve(typeof flags.root === 'string' ? flags.root : process.cwd());
   if (pos[0] === 'setup' && !flags.help) {
-    const res = await runSetupCbm({ projectRoot: root, checkOnly: Boolean(flags.check), targetDir: typeof flags.dir === 'string' ? flags.dir : null, json: Boolean(flags.json) });
+    const res = await runSetupCbm({
+      projectRoot: root,
+      checkOnly: Boolean(flags.check),
+      targetDir: typeof flags.dir === 'string' ? flags.dir : null,
+      modelsDir: typeof flags['models-dir'] === 'string' ? flags['models-dir'] : null,
+      offlineModelDir: typeof flags['model-dir'] === 'string' ? flags['model-dir'] : null,
+      mirror: typeof flags.mirror === 'string' ? flags.mirror : null,
+      skipModels: Boolean(flags['skip-models']),
+      json: Boolean(flags.json)
+    });
     if (res.stdout) process.stdout.write(`${res.stdout}\n`);
     if (res.stderr) process.stderr.write(`${res.stderr}\n`);
     return res.exitCode ?? 0;

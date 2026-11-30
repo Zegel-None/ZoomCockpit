@@ -10,7 +10,11 @@ function renderSignalSummaryBar(diag) {
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 border-b border-slate-200 px-6 py-2.5 bg-slate-50/60 font-mono tabular-nums">
       <span>Engine: ${escapeHtml(diag.engine)}</span>
       <span aria-hidden="true">·</span>
+      <span>Regime: ${escapeHtml(diag.regime || 'NL')}</span>
+      <span aria-hidden="true">·</span>
       <span>Intent: ${escapeHtml(diag.intent)}</span>
+      <span aria-hidden="true">·</span>
+      <span>ONNX: ${diag.localModelsReady ? 'warm/ready' : 'ast+fts5 offline'}</span>
       <span aria-hidden="true">·</span>
       <span>Corpus: ${diag.indexedFiles} files / ${diag.indexedSymbols} AST symbols</span>
       <span aria-hidden="true">·</span>
@@ -77,10 +81,10 @@ function renderCandidatesTable(diag) {
 
     return `
       <tr class="border-b border-slate-200 transition-colors ${isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/80'} ${isSeen ? 'opacity-65' : ''}">
-        <td class="py-3 pl-6 pr-3 text-right font-mono text-xs font-semibold text-slate-700 tabular-nums align-top">
+        <td class="py-3 pl-4 pr-2 text-right font-mono text-xs font-semibold text-slate-700 tabular-nums align-top">
           ${cand.rank}
         </td>
-        <td class="py-3 px-3 align-top min-w-[240px]">
+        <td class="py-3 px-2 align-top min-w-[185px]">
           <div class="flex items-center gap-2">
             <button
               type="button"
@@ -98,28 +102,31 @@ function renderCandidatesTable(diag) {
           </div>
           ${symbolsHtml ? `<div class="mt-1.5 flex flex-wrap items-center gap-y-1">${symbolsHtml}</div>` : ''}
         </td>
-        <td class="py-3 px-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums align-top">
+        <td class="py-3 px-2 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums align-top">
           ${Number(cand.rrfScore || 0).toFixed(5)}
         </td>
-        <td class="py-3 px-2.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
+        <td class="py-3 px-1.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
           ${formatRankCell(ch.ftsRank)}
         </td>
-        <td class="py-3 px-2.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
+        <td class="py-3 px-1.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
           ${formatRankCell(ch.symbolRank)}
         </td>
-        <td class="py-3 px-2.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
+        <td class="py-3 px-1.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
+          ${formatRankCell(ch.semanticRank)}
+        </td>
+        <td class="py-3 px-1.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
           ${formatRankCell(ch.graphRank)}
         </td>
-        <td class="py-3 px-2.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
+        <td class="py-3 px-1.5 text-right font-mono text-xs text-slate-700 tabular-nums align-top">
           ${formatRankCell(ch.structuredRank)}
         </td>
-        <td class="py-3 pl-2.5 pr-6 text-right align-top">
+        <td class="py-3 pl-1.5 pr-4 text-right align-top">
           <button
             type="button"
             data-toggle-seen="${escapeHtml(cand.file)}"
             aria-label="${isSeen ? `Unmark ${escapeHtml(cand.file)} as seen` : `Mark ${escapeHtml(cand.file)} as seen`}"
-            class="px-2.5 py-1 text-xs font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${isSeen ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-slate-300 text-slate-700 hover:bg-slate-100'}"
-          >${isSeen ? 'Unmark Seen' : 'Mark Seen'}</button>
+            class="px-2 py-0.5 text-xs font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${isSeen ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-slate-300 text-slate-700 hover:bg-slate-100'}"
+          >${isSeen ? 'Unmark' : 'Seen'}</button>
         </td>
       </tr>
     `;
@@ -130,14 +137,15 @@ function renderCandidatesTable(diag) {
       <table class="w-full text-left border-collapse">
         <thead>
           <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
-            <th scope="col" class="py-2.5 pl-6 pr-3 text-right w-12">#</th>
-            <th scope="col" class="py-2.5 px-3">Candidate Module &amp; Query-Aware Symbols</th>
-            <th scope="col" class="py-2.5 px-3 text-right whitespace-nowrap" title="Unweighted Cormack RRF(k=60): sum of 1 / (60 + rank)">RRF Score</th>
-            <th scope="col" class="py-2.5 px-2.5 text-right whitespace-nowrap" title="SQLite FTS5 MaxP Chunk BM25 Rank">FTS5</th>
-            <th scope="col" class="py-2.5 px-2.5 text-right whitespace-nowrap" title="Exact AST Symbol Definition IDF Rank">Symbol</th>
-            <th scope="col" class="py-2.5 px-2.5 text-right whitespace-nowrap" title="Symbol-Level Max-Node IDF-PPR Rank (alpha=0.15)">Graph PPR</th>
-            <th scope="col" class="py-2.5 px-2.5 text-right whitespace-nowrap" title="Stacktrace &amp; Explicit Path Channel Rank">Path/Trace</th>
-            <th scope="col" class="py-2.5 pl-2.5 pr-6 text-right whitespace-nowrap">Read Mask</th>
+            <th scope="col" class="py-2.5 pl-4 pr-2 text-right w-9">#</th>
+            <th scope="col" class="py-2.5 px-2">Candidate Module &amp; Symbols</th>
+            <th scope="col" class="py-2.5 px-2 text-right whitespace-nowrap" title="Unweighted Cormack RRF(k=60): sum of 1 / (60 + rank)">RRF</th>
+            <th scope="col" class="py-2.5 px-1.5 text-right whitespace-nowrap" title="BLUiR 4-Field BM25+ &amp; RM3 Rank">BLUiR</th>
+            <th scope="col" class="py-2.5 px-1.5 text-right whitespace-nowrap" title="Exact AST Symbol Definition IDF Rank">Sym</th>
+            <th scope="col" class="py-2.5 px-1.5 text-right whitespace-nowrap" title="Offline Multilingual Static Vector Rank">Sem</th>
+            <th scope="col" class="py-2.5 px-1.5 text-right whitespace-nowrap" title="Symbol-Level Max-Node IDF-PPR Rank (alpha=0.15)">PPR</th>
+            <th scope="col" class="py-2.5 px-1.5 text-right whitespace-nowrap" title="Stacktrace &amp; Explicit Path Channel Rank">Path</th>
+            <th scope="col" class="py-2.5 pl-1.5 pr-4 text-right whitespace-nowrap">Mask</th>
           </tr>
         </thead>
         <tbody>

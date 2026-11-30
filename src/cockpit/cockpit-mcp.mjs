@@ -46,8 +46,10 @@ export function buildMcpTools(toolPrefix = '', brandName = 'ZoomCockpit', opts =
           excludeSeen: { type: 'array', items: { type: 'string', minLength: 1 }, description: '可选已读文件路径列表，排序时降权避免重复推荐' },
           includeSeen: { type: 'boolean', description: '设为 true 时跳过本会话自动已读降权，全量重排' },
           includeTests: { type: 'boolean', description: '设为 true 时将测试文件纳入候选池' },
-          rerank: { type: 'boolean', description: '可选零向量库 /v1/rerank 跨编码器精排开关（默认关闭；超时或离线自动静默回退默认档）' },
-          rerankTop: posIntProp('可选重排候选池大小（默认 50）'),
+          includeAux: { type: 'boolean', description: '设为 true 时将 docs/examples/fixtures 等非核心目录与核心源码同等参与排序' },
+          contextPack: { type: 'boolean', description: '设为 true 时附带精度优先 AST 完整目标函数源码 + 导入声明 + 1跳契约摘要包，省去二次逐文件读取' },
+          rerank: { type: 'boolean', description: '可选本地离线 ONNX 跨编码器精排开关（已安装模型时默认开启，传 false 可跳过精排）' },
+          rerankTop: posIntProp('可选重排候选池大小（默认 20）'),
           root: rootField
         },
         required: requireRoot ? ['query', 'root'] : ['query'],
@@ -190,7 +192,7 @@ function resolveCallRoot(args, baseRoot, requireRoot = false) {
 function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   const allowed = baseCmd === 'brief'
     ? ['budget', 'root', 'focus']
-    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'anchorMode', 'intent', 'changed', 'withSymbols', 'excludeSeen', 'includeSeen', 'includeTests', 'rerank', 'rerankTop'];
+    : ['query', 'budget', 'k', 'root', 'compact', 'anchor', 'anchorMode', 'intent', 'changed', 'withSymbols', 'excludeSeen', 'includeSeen', 'includeTests', 'includeAux', 'contextPack', 'rerank', 'rerankTop'];
   const badKey = findUnknownArgKey(args, allowed);
   if (badKey) return { rpcError: `Unknown argument for ${rawName}: ${badKey}` };
   const bCheck = validatePosInt(args.budget, 'budget');
@@ -208,6 +210,8 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (args.compact !== undefined && typeof args.compact !== 'boolean') return { rpcError: 'compact must be boolean' };
   if (args.includeSeen !== undefined && typeof args.includeSeen !== 'boolean') return { rpcError: 'includeSeen must be boolean' };
   if (args.includeTests !== undefined && typeof args.includeTests !== 'boolean') return { rpcError: 'includeTests must be boolean' };
+  if (args.includeAux !== undefined && typeof args.includeAux !== 'boolean') return { rpcError: 'includeAux must be boolean' };
+  if (args.contextPack !== undefined && typeof args.contextPack !== 'boolean') return { rpcError: 'contextPack must be boolean' };
   if (args.withSymbols !== undefined && typeof args.withSymbols !== 'boolean') return { rpcError: 'withSymbols must be boolean' };
   if (args.rerank !== undefined && typeof args.rerank !== 'boolean') return { rpcError: 'rerank must be boolean' };
   const rtCheck = validatePosInt(args.rerankTop, 'rerankTop');
@@ -239,6 +243,8 @@ function buildLocateOrBriefArgv(baseCmd, rawName, args, extraSeen = []) {
   if (args.changed?.length) argv.push('--changed', args.changed.map((s) => s.trim()).join(','));
   if (args.withSymbols) argv.push('--with-symbols');
   if (args.includeTests) argv.push('--include-tests');
+  if (args.includeAux) argv.push('--include-aux');
+  if (args.contextPack) argv.push('--context-pack');
   if (args.rerank === true) argv.push('--rerank');
   else if (args.rerank === false) argv.push('--no-rerank');
   if (rtCheck.value) argv.push('--rerank-top', String(rtCheck.value));
@@ -420,7 +426,7 @@ function handleToolCall(params, baseRoot, dispatchCommand, cfg) {
 function buildInitializeResult(params, serverName) {
   const reqVer = isPlainObject(params) ? params.protocolVersion : undefined;
   const protocolVersion = SUPPORTED_VERSIONS.includes(reqVer) ? reqVer : '2024-11-05';
-  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '2.1.0' } };
+  return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: serverName, version: '3.0.0' } };
 }
 
 function dispatchRpcMessage(msg, resolvedRoot, dispatchCommand, cfg) {

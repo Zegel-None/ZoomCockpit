@@ -1,8 +1,8 @@
 {
   "name": "zoom-cockpit",
   "displayName": "ZoomCockpit",
-  "version": "2.1.0",
-  "description": "Zero-dependency codebase knowledge graph navigation engine with progressive 3-step zoom (locate, skeleton zoom, multi-hop impact radar, bounded source slice).",
+  "version": "3.0.0",
+  "description": "100% local offline hybrid neuro-symbolic codebase knowledge graph & precision AST context engine (BLUiR 4-field BM25+, multilingual static embeddings, Symbol-PPR, INT8 cross-encoder reranker).",
   "logo": "icon.svg",
   "author": {
     "name": "Zegel-None",

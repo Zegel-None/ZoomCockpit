@@ -48,7 +48,10 @@ afterAll(() => {
 describe('ZoomCockpit Antigravity Native Plugin & Multi-Workspace MCP Guard', () => {
   it('ships valid repo-root plugin.json, mcp_config.json (${PLUGIN_ROOT}), and rules/AGENTS.md', () => {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
-    expect(pkg.dependencies).toBeUndefined();
+    const allowedRuntimeDeps = new Set(['@huggingface/transformers', 'onnxruntime-node']);
+    for (const dep of Object.keys(pkg.dependencies || {})) {
+      expect(allowedRuntimeDeps.has(dep)).toBe(true);
+    }
 
     const pluginJson = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
     expect(pluginJson.name).toBe(ANTIGRAVITY_PLUGIN_NAME);

@@ -2,6 +2,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { readCachedBodyDoc } from './body-bm25.mjs';
+import { buildTsMonorepoEdges } from './ts-monorepo-resolver.mjs';
 
 const TEST_PATH_RE = /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs|rb|php)$|Tests?\.(?:java|kt|cs|swift|ts|js)$/i;
 const GENERIC_STEMS = new Set([
@@ -240,6 +241,12 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
       rawImports.push({ u, v, tf });
       importInDegree[v]++;
     }
+  }
+
+  // Supplement TS/JS monorepo tsconfig aliases, workspace packages, and 1-hop index.ts barrel re-exports
+  for (const me of buildTsMonorepoEdges(projectRoot, normFiles, idx)) {
+    rawImports.push({ u: me.u, v: me.v, tf: me.count });
+    importInDegree[me.v]++;
   }
 
   // Aider repomap.py edge weighting: IDF(target) * sqrt(tf)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Syntax, contract, and host-agnostic lint verifier for ZoomCockpit v2.1.0
+// Syntax, offline dependency allowlist, version sync, and host-agnostic lint verifier for ZoomCockpit v3.0.0
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
@@ -34,10 +34,13 @@ for (const file of jsFiles) {
   }
 }
 
-// 2. Zero runtime dependencies contract
+// 2. Offline inference runtime dependencies allowlist contract
+const ALLOWED_RUNTIME_DEPS = new Set(['@huggingface/transformers', 'onnxruntime-node']);
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-if (pkg.dependencies !== undefined) {
-  errors.push('Contract violation: package.json "dependencies" must remain undefined (zero runtime dependencies).');
+for (const depName of Object.keys(pkg.dependencies || {})) {
+  if (!ALLOWED_RUNTIME_DEPS.has(depName)) {
+    errors.push(`Contract violation: unexpected runtime dependency "${depName}" in package.json.`);
+  }
 }
 
 // 3. Version synchronization contract
@@ -73,4 +76,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-process.stdout.write(`[lint] Verified ${jsFiles.length} modules, zero runtime deps, version ${pkg.version}, and host-agnostic boundaries.\n`);
+process.stdout.write(`[lint] Verified ${jsFiles.length} modules, offline runtime deps allowlist, version ${pkg.version}, and host-agnostic boundaries.\n`);

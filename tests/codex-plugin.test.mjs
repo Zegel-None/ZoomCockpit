@@ -22,7 +22,10 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 describe('ZoomCockpit Codex Desktop / CLI Native Plugin', () => {
   it('ships valid .codex-plugin/plugin.json, .mcp.json, .agents/plugins/marketplace.json, and openai.yaml', () => {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
-    expect(pkg.dependencies).toBeUndefined();
+    const allowedRuntimeDeps = new Set(['@huggingface/transformers', 'onnxruntime-node']);
+    for (const dep of Object.keys(pkg.dependencies || {})) {
+      expect(allowedRuntimeDeps.has(dep)).toBe(true);
+    }
 
     const pluginJson = JSON.parse(readFileSync(join(REPO_ROOT, '.codex-plugin', 'plugin.json'), 'utf8'));
     expect(pluginJson.name).toBe(CODEX_PLUGIN_NAME);

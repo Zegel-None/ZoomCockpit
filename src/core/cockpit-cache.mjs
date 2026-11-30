@@ -1,5 +1,5 @@
-// 跨进程单飞文件锁投影缓存与零子进程 Git 引用快速指纹器（O_CREAT|O_EXCL + kill(pid,0) ESRCH 自愈，<= 350 行）
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+// 跨进程单飞文件锁投影缓存、LRU 磁盘配额回收与零子进程 Git 引用快速指纹器（O_CREAT|O_EXCL + kill(pid,0) ESRCH 自愈）
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { walk } from '../shared/fs-walk.mjs';
@@ -12,8 +12,108 @@ export const CK_SKIP_DIRS = [
   '__pycache__', '.pytest_cache', '.mypy_cache', 'target', 'build', 'dist', '_dist', '.next', 'vendor', 'coverage', 'reports'
 ];
 const CK_SKIP_SET = new Set(CK_SKIP_DIRS);
-const CK_ROOT_FILE_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|go|rs|java|kt|rb|php|c|cpp|h|cs|swift|toml|json|jsonl|cmd|sh|yml|yaml)$/i;
+const CK_ROOT_FILE_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|svelte|vue|astro|py|pyi|pyx|go|rs|java|kt|kts|scala|rb|php|c|cpp|cc|cxx|h|hpp|cs|swift|proto|graphql|gql|sql|cmake|toml|json|jsonl|cmd|sh|bash|yml|yaml)$/i;
 const CK_WAIT_SLICE = new Int32Array(new SharedArrayBuffer(4));
+const LRU_LAST_SWEEP_MS = new Map();
+
+function computeEntryBytesRecursive(absPath) {
+  try {
+    const st = statSync(absPath);
+    if (st.isFile()) return st.size;
+    if (!st.isDirectory()) return 0;
+    let sum = 0;
+    for (const ent of readdirSync(absPath, { withFileTypes: true })) {
+      sum += computeEntryBytesRecursive(join(absPath, ent.name));
+    }
+    return sum;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Unified LRU disk cache quota guard (prevents 380GB temp/cache explosion across hundreds of worktree checkouts).
+ * Touches the active slot and evicts the least-recently-used unlocked slots when total bytes or slot count exceed limits.
+ */
+export function touchAndPruneCacheDir(cacheDir, { activeName = '', force = false } = {}) {
+  if (!cacheDir || !existsSync(cacheDir)) return;
+  const now = Date.now();
+  if (activeName) {
+    const activeAbs = join(cacheDir, activeName);
+    try {
+      if (existsSync(activeAbs)) {
+        const t = new Date(now);
+        utimesSync(activeAbs, t, t);
+      }
+    } catch { /* ignore touch race */ }
+  }
+  const lastSweep = LRU_LAST_SWEEP_MS.get(cacheDir) || 0;
+  if (!force && now - lastSweep < 20000) return;
+  LRU_LAST_SWEEP_MS.set(cacheDir, now);
+
+  const maxMb = Number(process.env.COCKPIT_MAX_CACHE_MB || 8192);
+  const maxBytes = (Number.isFinite(maxMb) && maxMb > 64 ? maxMb : 8192) * 1024 * 1024;
+  const maxSlotsRaw = Number(process.env.COCKPIT_MAX_CACHE_SLOTS || 32);
+  const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw >= 4 ? Math.floor(maxSlotsRaw) : 32;
+
+  let dirEntries = [];
+  try {
+    dirEntries = readdirSync(cacheDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  const activeLocks = new Set(
+    dirEntries
+      .filter((e) => e.name.endsWith('.lock'))
+      .map((e) => e.name.slice(0, -5))
+  );
+
+  const slots = [];
+  let totalBytes = 0;
+  for (const ent of dirEntries) {
+    const name = ent.name;
+    if (name.endsWith('.lock') || name.endsWith('.db-wal') || name.endsWith('.db-shm') || name.endsWith('.tmp')) continue;
+    const abs = join(cacheDir, name);
+    try {
+      const st = statSync(abs);
+      let bytes = ent.isDirectory() ? computeEntryBytesRecursive(abs) : st.size;
+      if (ent.isFile() && name.endsWith('.db')) {
+        for (const suf of ['-wal', '-shm']) {
+          try { bytes += statSync(`${abs}${suf}`).size; } catch { /* ignore */ }
+        }
+      }
+      totalBytes += bytes;
+      slots.push({
+        name,
+        abs,
+        isDir: ent.isDirectory(),
+        isDb: ent.isFile() && name.endsWith('.db'),
+        mtimeMs: st.mtimeMs,
+        bytes,
+        protected: name === activeName || activeLocks.has(name)
+      });
+    } catch { /* ignore vanished */ }
+  }
+
+  if (totalBytes <= maxBytes && slots.length <= maxSlots) return;
+  slots.sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+  let remainingSlots = slots.length;
+  for (const slot of slots) {
+    if (totalBytes <= maxBytes && remainingSlots <= maxSlots) break;
+    if (slot.protected) continue;
+    try {
+      rmSync(slot.abs, { recursive: true, force: true });
+      if (slot.isDb) {
+        rmSync(`${slot.abs}-wal`, { force: true });
+        rmSync(`${slot.abs}-shm`, { force: true });
+      }
+      totalBytes -= slot.bytes;
+      remainingSlots--;
+    } catch { /* ignore open handle on Windows */ }
+  }
+}
 
 export function listRootRegularFiles(root) {
   if (!existsSync(root)) return [];

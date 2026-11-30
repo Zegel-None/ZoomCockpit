@@ -83,7 +83,7 @@ function renderSidebar() {
   }
 
   if (footerEl) {
-    footerEl.textContent = `v${appState.version} · SQLite FTS5 · Symbol-PPR (α=0.15) · RRF (k=60)`;
+    footerEl.textContent = `v${appState.version} · BLUiR FTS5 · Multilingual ONNX · Symbol-PPR · RRF`;
   }
 }
 
@@ -433,7 +433,7 @@ async function bootstrap() {
   renderMainViewport();
   try {
     const init = await apiGet('/api/workspaces');
-    appState.version = init.version || '2.1.0';
+    appState.version = init.version || '3.0.0';
     appState.cbmAvailable = Boolean(init.cbmAvailable);
     appState.workspaces = init.workspaces || [];
     appState.externalLedger = init.externalLedger || null;
