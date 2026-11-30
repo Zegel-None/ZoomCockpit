@@ -1,6 +1,6 @@
 // 开源代码知识图谱单底座桥接器（对接 MIT 协议 codebase-memory-mcp 持久化 SQLite、FTS5 与调用枢纽，<= 350 行）
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -9,11 +9,13 @@ import { readJsonStrict } from '../shared/io.mjs';
 import { applyExportTruthToSymbols, isPhantomHubTarget, kneedleElbowCount, readExportTruth } from './cbm-export-truth.mjs';
 import { buildCallEdgeTrustContext, classifyCallEdge, pickBestCallEdgeTrust } from './cbm-edge-trust.mjs';
 import { CK_CACHE_SCHEMA, computeQuickRepoFingerprint, tryAcquireExclusiveLock } from './cockpit-cache.mjs';
+import { closeAllFtsHandles } from './sqlite-fts-engine.mjs';
 
 export { kneedleElbowCount } from './cbm-export-truth.mjs';
 
 const CBM_WAIT_SLICE = new Int32Array(new SharedArrayBuffer(4));
 const CBM_MEM_CACHE = new Map();
+const CBM_BIN_LIVENESS_CACHE = new Map();
 let cachedSqliteCtor = undefined;
 
 function loadDatabaseSyncCtor() {
@@ -27,10 +29,28 @@ function loadDatabaseSyncCtor() {
   return cachedSqliteCtor;
 }
 
+function isRunnableCbmBinary(binPath) {
+  if (!binPath || !existsSync(binPath)) return false;
+  let stamp = '';
+  try {
+    const st = statSync(binPath);
+    if (!st.isFile()) return false;
+    stamp = `${binPath}|${st.mtimeMs}|${st.size}`;
+  } catch {
+    return false;
+  }
+  const cached = CBM_BIN_LIVENESS_CACHE.get(stamp);
+  if (cached !== undefined) return cached;
+  const probe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+  const ok = !probe.error && probe.status === 0;
+  CBM_BIN_LIVENESS_CACHE.set(stamp, ok);
+  return ok;
+}
+
 export function resolveCbmBinary(projectRoot) {
   const envBin = process.env.COCKPIT_CBM_BIN || process.env.DONEGATE_CBM_BIN;
   if (envBin === 'disabled') return null;
-  if (envBin && existsSync(envBin)) return envBin;
+  if (envBin && isRunnableCbmBinary(envBin)) return envBin;
   const exe = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
   const extraDirs = [
     ...(projectRoot ? [join(resolve(projectRoot), '.cockpit', 'bin'), join(resolve(projectRoot), 'workflows', '.deps', '_shared', '.bin')] : []),
@@ -40,7 +60,7 @@ export function resolveCbmBinary(projectRoot) {
   ];
   for (const dir of extraDirs) {
     const cand = join(dir, exe);
-    if (existsSync(cand)) return cand;
+    if (isRunnableCbmBinary(cand)) return cand;
   }
   return null;
 }
@@ -50,6 +70,7 @@ export function closeAllCbmHandles() {
     try { h?.db?.close(); } catch { /* ignore */ }
   }
   CBM_MEM_CACHE.clear();
+  closeAllFtsHandles();
 }
 
 function readValidSlotReady(readyFile, fp) {

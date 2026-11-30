@@ -1,8 +1,8 @@
-// 任务描述直达定位命令（FTS 种子 + 入度阻尼个性化 PageRank + token 预算打包，<= 350 行）
+// Task-semantic codebase localization command (SQLite FTS5 + Symbol-Level IDF-PPR + Unweighted Cormack RRF(k=60) + Token budget packer)
 import {
   analyzeImpactRadar, buildFileSkeleton, buildLightweightRankGraph, estimateTokens, explainRank,
   extractQuerySignals, getSeedMatchedTerms, getSeedMeta, listAnchorNeighborhood, loadRankGraph,
-  openCbmGraphHandle, queryCbmFileExports, rankCandidatesRrf, rerankCandidatesWithApi,
+  openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesWithApi,
   resolveLocateCbmTimeoutMs, resolveRerankerConfig, scoreSeeds, scoreSymbolSeeds, searchWithRgFallback
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
@@ -10,6 +10,8 @@ import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 
 const VALID_INTENTS = new Set(['auto', 'explore', 'test', 'impact', 'trace']);
 const TEST_INTENT_RE = /\b(?:tests?|unit\s*tests?|pytest|vitest|jest|specs?|regression|failing\s+test)\b|测试|单测|用例/i;
+const CORMACK_RRF_K = 60;
+const STANDARD_PPR_ALPHA = 0.15;
 
 function clParsePosInt(raw, fallback, flagName) {
   if (raw === undefined) return { ok: true, value: fallback };
@@ -179,30 +181,61 @@ function clResolveIntent(query, opts, signals = null) {
   return { ok: true, intent: inferred, includeTests, changed };
 }
 
+/**
+ * Fuses changed-file downstream callers and <=3-hop impact tests with base RRF ranking
+ * using unweighted Cormack RRF(k=60) rather than arbitrary score multipliers.
+ */
 function clMergeChangedImpact(projectRoot, changed, ranked, k, handle) {
   if (!changed.length) return ranked;
   const impact = analyzeImpactRadar(projectRoot, changed, { handle, includeTestCalls: true });
   if (impact.exitCode !== 0) return ranked;
   const baseList = ranked?.topSlice ? [...ranked.topSlice] : [];
-  const seen = new Set(baseList.map((x) => x.file));
   const origin = changed[0];
-  const topScore = baseList[0]?.score || 1;
-  const extra = [];
-  const push = (file, type, bonus) => {
+
+  const impactOrder = [];
+  const impactVia = new Map();
+  const pushImpact = (file, type) => {
     const norm = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!norm || seen.has(norm)) return;
-    seen.add(norm);
-    extra.push({ file: norm, score: Number((topScore * bonus).toFixed(6)), via: { from: origin, type } });
+    if (!norm || impactVia.has(norm)) return;
+    impactVia.set(norm, { from: origin, type });
+    impactOrder.push(norm);
   };
-  for (const t of impact.affectedTests || []) push(t.file, 'test_impact', 0.92);
-  for (const t of impact.multiHopTests || []) push(t.file, t.testCall ? 'test_call_path' : 'reverse_import_test', 0.86);
-  for (const p of impact.affectedProdFiles || []) push(p.file, 'impact_caller', 0.84);
-  for (const t of impact.transitiveTests || []) push(t.file, 'inferred_test', 0.78);
-  const merged = [...baseList, ...extra].sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-  return { total: Math.max(ranked?.total || 0, merged.length), topSlice: merged.slice(0, k) };
+  for (const t of impact.affectedTests || []) pushImpact(t.file, 'test_impact');
+  for (const t of impact.multiHopTests || []) pushImpact(t.file, t.testCall ? 'test_call_path' : 'reverse_import_test');
+  for (const p of impact.affectedProdFiles || []) pushImpact(p.file, 'impact_caller');
+  for (const t of impact.transitiveTests || []) pushImpact(t.file, 'inferred_test');
+
+  if (impactOrder.length === 0) return ranked;
+
+  const baseByFile = new Map(baseList.map((item, i) => [item.file, { item, rank: i + 1 }]));
+  const impRankByFile = new Map(impactOrder.map((f, i) => [f, i + 1]));
+  const allFiles = new Set([...baseByFile.keys(), ...impRankByFile.keys()]);
+
+  const merged = [];
+  for (const file of allFiles) {
+    const bRec = baseByFile.get(file);
+    const rImp = impRankByFile.get(file);
+    let score = bRec ? bRec.item.score : 0;
+    if (rImp) score += 1 / (CORMACK_RRF_K + rImp);
+    merged.push({
+      ...(bRec ? bRec.item : { file, zone: 'graph' }),
+      score: Number(score.toFixed(6)),
+      ...(bRec?.item?.via ? {} : (impactVia.has(file) ? { via: impactVia.get(file) } : {}))
+    });
+  }
+  merged.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+  return {
+    ...ranked,
+    total: Math.max(ranked?.total || 0, merged.length),
+    topSlice: merged.slice(0, k)
+  };
 }
 
-function clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, opts = {}, extraFields = {}) {
+function clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, query, opts = {}, extraFields = {}) {
+  const seedMeta = seeds ? getSeedMeta(seeds) : null;
+  const functionsByFile = seedMeta?.functionsByFile || null;
+  const pprSymbolsByFile = ranked?.pprSymbolsByFile || null;
+
   function compactCandidate({ file, score, via: dependency }) {
     const base = dependency
       ? { file, score: Number(score.toFixed(6)), via: dependency }
@@ -216,21 +249,21 @@ function clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, opt
             ...(seedTerms.length ? { terms: seedTerms.slice(0, 5) } : (via[0] ? { via: via[0] } : {}))
           };
         })();
-    if (opts.withSymbols && handle) {
-      const syms = queryCbmFileExports(projectRoot, file, { handle })
-        .slice(0, 3)
-        .map(({ name, label, startLine, endLine }) => ({ name, label, startLine, endLine }));
+    if (opts.withSymbols) {
+      const syms = rankFileSymbols(projectRoot, file, query, {
+        handle,
+        functionsByFile,
+        pprSymbolsByFile,
+        limit: 3
+      }).map(({ name, label, startLine, endLine }) => ({ name, label, startLine, endLine }));
       if (syms.length > 0) base.symbols = syms;
     }
     return base;
   }
-  const meta = seeds ? getSeedMeta(seeds) : null;
-  const lowConfidence = Boolean(meta && meta.maxRaw > 0 && meta.maxRaw < 1.2);
-  const slice = lowConfidence ? ranked.topSlice.slice(0, Math.min(5, ranked.topSlice.length)) : ranked.topSlice;
-  return packCompactResults(slice.map(compactCandidate), budget, {
+
+  return packCompactResults(ranked.topSlice.map(compactCandidate), budget, {
     status: 'ok',
     total: ranked.total,
-    ...(lowConfidence ? { confidence: 'low' } : {}),
     ...extraFields
   });
 }
@@ -248,23 +281,46 @@ function clLocateFromAnchor(projectRoot, graph, query, anchor, k, budget, handle
         includeTests: Boolean(opts.includeTests),
         excludeFiles: opts.excludeSeen
       });
-      const ranked = seeds.size > 0 ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, k) : null;
+      const symRes = handle
+        ? scoreSymbolSeeds(handle, query, graph.files, {
+            stableFtsTies: true,
+            includeTests: Boolean(opts.includeTests),
+            excludeFiles: opts.excludeSeen
+          })
+        : { ranked: [] };
+      const ranked = (seeds.size > 0 || symRes.ranked.length > 0)
+        ? clRankCandidates(graph, seeds, opts.alpha ?? STANDARD_PPR_ALPHA, k, {
+            symbolRanked: symRes.ranked,
+            excludeFiles: opts.excludeSeen
+          })
+        : null;
       if (ranked?.topSlice.length) {
-        return clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, opts, { anchorFallback: status });
+        return clCompactResults(projectRoot, handle, graph, seeds, ranked, budget, query, opts, { anchorFallback: status });
       }
     }
     return compactResponse({ status, results: [], fallback: 'workspace_search' }, budget, 1);
   }
   const seeds = scoreSeeds(projectRoot, query, { handle, stableFtsTies: true, files: neighbors.map((item) => item.file) });
-  const totalWeight = neighbors.reduce((sum, item) => sum + item.weight, 0);
-  const ranked = neighbors.map(({ weight, ...item }) => ({
-    ...item, score: (weight / totalWeight + (seeds.get(item.file) ?? 0)) / (seeds.size ? 2 : 1)
-  }));
+  // Fuse neighbor edge weight rank and lexical seed rank via unweighted Cormack RRF(k=60)
+  const weightOrder = [...neighbors].sort((a, b) => b.weight - a.weight || a.file.localeCompare(b.file));
+  const weightRank = new Map(weightOrder.map((n, i) => [n.file, i + 1]));
+  const seedOrder = [...seeds.entries()]
+    .filter(([, w]) => w > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const seedRank = new Map(seedOrder.map(([f], i) => [f, i + 1]));
+
+  const ranked = neighbors.map(({ weight: _w, ...item }) => {
+    const rEdge = weightRank.get(item.file) || neighbors.length;
+    const rSeed = seedRank.get(item.file);
+    const score = (1 / (CORMACK_RRF_K + rEdge)) + (rSeed ? 1 / (CORMACK_RRF_K + rSeed) : 0);
+    return { ...item, score };
+  });
   ranked.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-  return clCompactResults(projectRoot, handle, graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget, opts);
+  return clCompactResults(projectRoot, handle, graph, seeds, { total: ranked.length, topSlice: ranked.slice(0, k) }, budget, query, opts);
 }
 
 function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
+  const t0 = performance.now();
   const adapter = resolveCockpitAdapter(opts.adapter);
   const query = String(opts.query || '').trim();
   if (!query) {
@@ -289,9 +345,10 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
   const handle = openCbmGraphHandle(projectRoot, { timeoutMs: cbmTimeoutMs });
   const graph = loadRankGraph(projectRoot, { handle, includeTests: intentOpt.includeTests, timeoutMs: cbmTimeoutMs });
   if (!graph) {
-    if (opts.anchor === undefined) {
+    if (opts.anchor === undefined || opts.anchorMode === 'both') {
       const rg = searchWithRgFallback(projectRoot, query, {
         k: effectiveK,
+        signals,
         includeTests: intentOpt.includeTests,
         excludeFiles: opts.excludeSeen,
         intent: intentOpt.intent
@@ -301,7 +358,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
         let liteGraph = null;
         if (rg.files.length > 0 && rg.files.length <= 2500 && rg.seeds.size > 0) {
           liteGraph = buildLightweightRankGraph(projectRoot, rg.files, { includeTests: intentOpt.includeTests });
-          rgRanked = clRankCandidates(liteGraph, rg.seeds, opts.alpha ?? 0.65, effectiveK, {
+          rgRanked = clRankCandidates(liteGraph, rg.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
             signals,
             intent: intentOpt.intent,
             excludeFiles: opts.excludeSeen
@@ -316,8 +373,10 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
           };
         }
         return {
-          adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt,
-          handle: null, graph: liteGraph, seeds: rg.seeds, ranked: mergedRg, isFallback: true
+          adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt, signals,
+          handle: null, graph: liteGraph, seeds: rg.seeds, ranked: mergedRg, isFallback: true,
+          anchorFallback: opts.anchor !== undefined ? 'index_unavailable' : undefined,
+          elapsedMs: Number((performance.now() - t0).toFixed(2))
         };
       }
     }
@@ -353,8 +412,8 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
         excludeFiles: opts.excludeSeen
       })
     : { ranked: [] };
-  let ranked = (seeds.size > 0 || symRes.ranked.length > 0)
-    ? clRankCandidates(graph, seeds, opts.alpha ?? 0.65, effectiveK, {
+  let ranked = (seeds.size > 0 || symRes.ranked.length > 0 || signals.explicitPaths.length > 0 || signals.stackFiles.length > 0)
+    ? clRankCandidates(graph, seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
         symbolRanked: symRes.ranked,
         signals,
         intent: intentOpt.intent,
@@ -372,17 +431,78 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null) {
     };
   }
   return {
-    adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt,
-    handle, graph, seeds, ranked, isFallback: false
+    adapter, query, budget: budgetOpt.value, k: kOpt.value, intentOpt, signals,
+    handle, graph, seeds, ranked, isFallback: false,
+    elapsedMs: Number((performance.now() - t0).toFixed(2))
+  };
+}
+
+function clBuildDiagnostics(projectRoot, plan, trimmedSlice) {
+  const { query, intentOpt, signals, handle, graph, seeds, ranked, isFallback, elapsedMs } = plan;
+  const seedMeta = seeds ? getSeedMeta(seeds) : null;
+  const functionsByFile = seedMeta?.functionsByFile || null;
+  const pprSymbolsByFile = ranked?.pprSymbolsByFile || null;
+
+  return {
+    engine: isFallback ? (graph ? 'fts5_repomap_lite' : 'fts5_rg_fallback') : 'cbm_symbol_ppr_fts5',
+    intent: intentOpt.intent,
+    includeTests: intentOpt.includeTests,
+    elapsedMs: elapsedMs ?? 0,
+    indexedFiles: graph?.files?.length || trimmedSlice.length,
+    indexedSymbols: graph?.symGraph?.symNodes?.length || 0,
+    signals: {
+      hasStackTrace: Boolean(signals?.hasStackTrace),
+      explicitPaths: signals?.explicitPaths || [],
+      stackFiles: signals?.stackFiles || [],
+      stackFrames: (signals?.stackFrames || []).slice(0, 8),
+      entities: [...(signals?.entityWhole || [])].slice(0, 12)
+    },
+    candidates: trimmedSlice.map((item, idx) => {
+      const exp = graph ? explainRank(graph, seeds, item.file) : { isSeed: true, seedTerms: getSeedMatchedTerms(seeds, item.file), via: [] };
+      const topSymbols = rankFileSymbols(projectRoot, item.file, query, {
+        handle,
+        functionsByFile,
+        pprSymbolsByFile,
+        limit: 3
+      });
+      return {
+        rank: idx + 1,
+        file: item.file,
+        rrfScore: Number(item.score.toFixed(6)),
+        zone: item.zone || 'direct',
+        seen: Boolean(item.seen),
+        channels: item.channels || {
+          ftsRank: idx + 1,
+          symbolRank: null,
+          graphRank: null,
+          structuredRank: null,
+          ppr: 0
+        },
+        matchedTerms: exp.seedTerms.slice(0, 6),
+        via: exp.via[0] || item.via || null,
+        topSymbols
+      };
+    })
   };
 }
 
 function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
-  const { adapter, query, budget, k, intentOpt, handle, graph, seeds, ranked, isFallback } = plan;
-  const trimmedRanked = { ...ranked, topSlice: ranked.topSlice.slice(0, k) };
+  const { adapter, query, budget, k, intentOpt, handle, graph, seeds, ranked, isFallback, anchorFallback } = plan;
+  const trimmedSlice = ranked.topSlice.slice(0, k);
+  const trimmedRanked = { ...ranked, topSlice: trimmedSlice };
+  const diagnosticsObj = opts.diagnostics ? { diagnostics: clBuildDiagnostics(projectRoot, plan, trimmedSlice) } : {};
+
   if (isFallback) {
-    const compactExtra = { mode: 'rg_fallback', ...extraMeta };
-    if (opts.compact) return clCompactResults(projectRoot, null, graph, seeds, trimmedRanked, budget, opts, compactExtra);
+    const compactExtra = {
+      mode: 'rg_fallback',
+      ...(intentOpt.intent !== 'explore' ? { intent: intentOpt.intent } : {}),
+      ...(anchorFallback ? { anchorFallback } : {}),
+      ...extraMeta
+    };
+    if (opts.compact) {
+      const res = clCompactResults(projectRoot, null, graph, seeds, trimmedRanked, budget, query, opts, compactExtra);
+      return { ...res, ...diagnosticsObj };
+    }
     const skelMaxTok = clResolveSkeletonBudget(budget);
     const candidates = trimmedRanked.topSlice.map((item) => {
       const { ownerIds, contract } = clResolveGroupInfo(adapter, item.file);
@@ -390,7 +510,7 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
       return {
         file: item.file, score: item.score, ownerIds, contract,
         skeletonLines: clReadSkeletonSummary(projectRoot, item.file, skelMaxTok),
-        reason: terms.length ? `rg 降级 BM25 命中: ${terms.slice(0, 5).join(', ')}` : 'rg 降级匹配'
+        reason: terms.length ? `FTS5 降级命中: ${terms.slice(0, 5).join(', ')}` : 'FTS5 降级匹配'
       };
     });
     const singleLineQuery = query.replace(/[\r\n\t]+/g, ' ').trim();
@@ -403,12 +523,15 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
       return { exitCode: 3, stderr: `参数错误：--budget ${budget} 过小，无法容纳 1 个降级候选。` };
     }
     const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
-    if (!opts.json) return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta };
-    return { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta };
+    if (!opts.json) return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
+    return { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
   }
 
   const extraCompact = { ...(intentOpt.intent !== 'explore' ? { intent: intentOpt.intent } : {}), ...extraMeta };
-  if (opts.compact) return clCompactResults(projectRoot, handle, graph, seeds, trimmedRanked, budget, opts, extraCompact);
+  if (opts.compact) {
+    const res = clCompactResults(projectRoot, handle, graph, seeds, trimmedRanked, budget, query, opts, extraCompact);
+    return { ...res, ...diagnosticsObj };
+  }
 
   const skelMaxTok = clResolveSkeletonBudget(budget);
   const candidates = trimmedRanked.topSlice.map((item) => clBuildCandidate(projectRoot, graph, seeds, adapter, item, skelMaxTok));
@@ -429,9 +552,9 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
   const seedList = [...seeds.entries()].filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f]) => f);
   const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
   if (!opts.json) {
-    return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, ...extraMeta };
+    return { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj };
   }
-  return { exitCode: 0, stdout: JSON.stringify({ query, ...extraMeta, seeds: seedList, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, ...extraMeta };
+  return { exitCode: 0, stdout: JSON.stringify({ query, ...extraMeta, seeds: seedList, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, ...extraMeta, ...diagnosticsObj };
 }
 
 export function cmdLocate(projectRoot, opts = {}) {

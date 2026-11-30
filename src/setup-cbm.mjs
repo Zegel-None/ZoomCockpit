@@ -12,8 +12,8 @@ export function resolveCbmReleaseAsset(platform = process.platform, arch = proce
   if (platform === 'win32' && arch === 'arm64') return { asset: 'codebase-memory-mcp-windows-arm64.zip', exe: 'codebase-memory-mcp.exe' };
   if (platform === 'darwin' && arch === 'arm64') return { asset: 'codebase-memory-mcp-darwin-arm64.tar.gz', exe: 'codebase-memory-mcp' };
   if (platform === 'darwin' && arch === 'x64') return { asset: 'codebase-memory-mcp-darwin-amd64.tar.gz', exe: 'codebase-memory-mcp' };
-  if (platform === 'linux' && arch === 'x64') return { asset: 'codebase-memory-mcp-linux-amd64.tar.gz', exe: 'codebase-memory-mcp' };
-  if (platform === 'linux' && arch === 'arm64') return { asset: 'codebase-memory-mcp-linux-arm64.tar.gz', exe: 'codebase-memory-mcp' };
+  if (platform === 'linux' && arch === 'x64') return { asset: 'codebase-memory-mcp-linux-amd64-portable.tar.gz', exe: 'codebase-memory-mcp' };
+  if (platform === 'linux' && arch === 'arm64') return { asset: 'codebase-memory-mcp-linux-arm64-portable.tar.gz', exe: 'codebase-memory-mcp' };
   return null;
 }
 
@@ -60,6 +60,10 @@ export async function runSetupCbm({ projectRoot = process.cwd(), checkOnly = fal
   if (process.platform !== 'win32') {
     try { chmodSync(binPath, 0o755); } catch { /* ignore */ }
   }
-  const payload = { installed: true, binaryPath: binPath, source: url };
+  const probe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+  if (probe.error || probe.status !== 0) {
+    return { exitCode: 2, stderr: `二进制自检失败（${probe.stderr || probe.error?.message || '无法执行'}）：${binPath}` };
+  }
+  const payload = { installed: true, binaryPath: binPath, source: url, version: String(probe.stdout || '').trim() };
   return { exitCode: 0, stdout: json ? JSON.stringify(payload, null, 2) : `安装成功：${binPath}` };
 }

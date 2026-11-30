@@ -1,14 +1,17 @@
-// 任务焦点地图渲染器（借鉴 Aider repomap 个性化 PPR 焦点子图 + Kneedle 全局枢纽，<= 150 行）
+// Task focus map renderer (Aider RepoMap Personalized PageRank focus subgraph + unweighted RRF(60) + Kneedle hubs)
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildFileSkeleton,
   explainRank,
+  getSeedMeta,
   loadRankGraph,
   openCbmGraphHandle,
-  queryCbmFileExports,
-  rankCandidatesTwoZone,
+  personalizedPageRank,
+  rankCandidatesRrf,
+  rankFileSymbols,
   scoreSeeds,
+  scoreSymbolSeeds,
   searchWithRgFallback
 } from '../core/index.mjs';
 import { finalizeCliTextView } from './cockpit-budget.mjs';
@@ -28,10 +31,15 @@ function parseFocusFileSeeds(root, rawFocus) {
   return existing;
 }
 
-function summarizeFileSymbols(root, file, handle) {
-  const exports = handle ? queryCbmFileExports(root, file, { handle }) : [];
-  if (exports.length > 0) {
-    return exports.slice(0, 4).map((s) => {
+function summarizeFileSymbols(root, file, query, handle, functionsByFile = null, pprSymbolsByFile = null) {
+  const rankedSyms = rankFileSymbols(root, file, query, {
+    handle,
+    functionsByFile,
+    pprSymbolsByFile,
+    limit: 4
+  });
+  if (rankedSyms.length > 0) {
+    return rankedSyms.map((s) => {
       const span = s.startLine > 0 ? `[L${s.startLine}${s.endLine > s.startLine ? `-${s.endLine}` : ''}]` : '';
       return `\`${s.name}\`${span}`;
     });
@@ -50,35 +58,34 @@ function buildFocusCandidates(root, rawFocus, handle, k = 10) {
   const mode = fileSeeds.length > 0 ? 'files' : 'query';
   const graph = loadRankGraph(root, { handle });
 
-  let seeds;
   if (mode === 'files') {
     const w = 1 / fileSeeds.length;
-    seeds = new Map(fileSeeds.map((f) => [f, w]));
-  } else {
-    seeds = scoreSeeds(root, rawFocus, { handle, stableFtsTies: true });
-  }
-
-  if (graph && seeds.size > 0) {
-    const ranked = rankCandidatesTwoZone(graph, seeds, { alpha: 0.65, k });
-    return {
-      mode,
-      engine: 'cbm_ppr',
-      files: ranked.topSlice.map((item) => {
-        const exp = explainRank(graph, seeds, item.file);
-        const rel = exp.isSeed
-          ? (mode === 'files' ? 'focus-seed' : `terms: ${exp.seedTerms.slice(0, 3).join(', ') || 'matched'}`)
-          : (exp.via[0] ? `via ${exp.via[0].from} (${exp.via[0].type})` : 'graph-neighbor');
-        return {
-          file: item.file,
-          score: Number(item.score.toFixed(6)),
-          relation: rel,
-          symbols: summarizeFileSymbols(root, item.file, handle)
-        };
-      })
-    };
-  }
-
-  if (mode === 'files') {
+    const seeds = new Map(fileSeeds.map((f) => [f, w]));
+    if (graph) {
+      const vec = personalizedPageRank(graph, seeds, { alpha: 0.15 });
+      const seedSet = new Set(fileSeeds);
+      const list = [];
+      for (let i = 0; i < graph.files.length; i++) {
+        if (vec[i] > 0) list.push({ file: graph.files[i], score: vec[i], isSeed: seedSet.has(graph.files[i]) });
+      }
+      list.sort((a, b) => Number(b.isSeed) - Number(a.isSeed) || b.score - a.score || a.file.localeCompare(b.file));
+      return {
+        mode,
+        engine: 'cbm_ppr',
+        files: list.slice(0, k).map((item) => {
+          const exp = explainRank(graph, seeds, item.file);
+          const rel = exp.isSeed
+            ? 'focus-seed'
+            : (exp.via[0] ? `via ${exp.via[0].from} (${exp.via[0].type})` : 'graph-neighbor');
+          return {
+            file: item.file,
+            score: Number(item.score.toFixed(6)),
+            relation: rel,
+            symbols: summarizeFileSymbols(root, item.file, '', handle)
+          };
+        })
+      };
+    }
     return {
       mode,
       engine: 'direct_files',
@@ -86,20 +93,56 @@ function buildFocusCandidates(root, rawFocus, handle, k = 10) {
         file,
         score: Number((1 / fileSeeds.length).toFixed(6)),
         relation: 'focus-seed',
-        symbols: summarizeFileSymbols(root, file, null)
+        symbols: summarizeFileSymbols(root, file, '', null)
       }))
     };
   }
 
+  const seeds = scoreSeeds(root, rawFocus, { handle, stableFtsTies: true });
+  const seedMeta = getSeedMeta(seeds);
+  if (graph && seeds.size > 0) {
+    const symRes = handle ? scoreSymbolSeeds(handle, rawFocus, graph.files, { stableFtsTies: true }) : { ranked: [] };
+    const ranked = rankCandidatesRrf(graph, {
+      seeds,
+      symbolRanked: symRes.ranked,
+      alpha: 0.15,
+      k
+    });
+    return {
+      mode,
+      engine: 'cbm_rrf',
+      files: ranked.topSlice.map((item) => {
+        const exp = explainRank(graph, seeds, item.file);
+        const rel = exp.isSeed
+          ? `terms: ${exp.seedTerms.slice(0, 3).join(', ') || 'matched'}`
+          : (exp.via[0] ? `via ${exp.via[0].from} (${exp.via[0].type})` : 'graph-neighbor');
+        return {
+          file: item.file,
+          score: Number(item.score.toFixed(6)),
+          relation: rel,
+          symbols: summarizeFileSymbols(
+            root,
+            item.file,
+            rawFocus,
+            handle,
+            seedMeta?.functionsByFile || null,
+            ranked.pprSymbolsByFile || null
+          )
+        };
+      })
+    };
+  }
+
   const rg = searchWithRgFallback(root, rawFocus, { k });
+  const rgMeta = rg?.seeds ? getSeedMeta(rg.seeds) : null;
   return {
     mode,
     engine: rg ? 'rg_fallback' : 'unavailable',
     files: (rg?.topSlice || []).map((item) => ({
       file: item.file,
       score: Number(item.score.toFixed(6)),
-      relation: 'rg-bm25',
-      symbols: summarizeFileSymbols(root, item.file, null)
+      relation: 'fts5-bm25',
+      symbols: summarizeFileSymbols(root, item.file, rawFocus, null, rgMeta?.functionsByFile || null, null)
     }))
   };
 }

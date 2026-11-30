@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { estimateTokens } from './core/index.mjs';
 import { createGenericCockpitAdapter } from './cockpit/adapter-protocol.mjs';
 import { cmdBrief, cmdZoom } from './cockpit/cockpit-commands.mjs';
-import { cmdLocate } from './cockpit/cockpit-locate.mjs';
+import { cmdLocateAsync } from './cockpit/cockpit-locate.mjs';
 import { cmdCockpitImpact } from './cockpit/cockpit-impact.mjs';
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,6 +104,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
     name: 'cockpit_brief',
     description: 'Generate the Zoom-0 global topology overview of a repository: language distribution, top-level directory module groups, test suite count, and Kneedle load-bearing cross-module hub functions.',
     parameters: {
+      focus: { type: 'string', description: 'Optional focus files (comma-separated relative paths) or task description to generate a personalized focus subgraph.' },
       budget: { type: 'number', description: 'Optional positive integer token budget cap.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
@@ -125,7 +126,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
     async execute(args, exec) {
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdBrief(root, { adapter, budget });
+      const res = cmdBrief(root, { adapter, budget, focus: typeof args.focus === 'string' && args.focus.trim() ? args.focus.trim() : undefined });
       const view = res.stdout || res.stderr || 'brief failed';
       return { ok: res.exitCode === 0, root, tokens: estimateTokens(view), view };
     }
@@ -135,11 +136,19 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
     name: 'cockpit_locate',
     description: 'Locate relevant source files and cross-file dependencies for a task description. Use direct search for exact literals.',
     parameters: {
-      query: { type: 'string', required: true, description: 'Task description, feature symptom, or symbol keywords.' },
+      query: { type: 'string', required: true, description: 'Task description, stack trace, feature symptom, or symbol keywords.' },
       budget: { type: 'number', description: 'Optional positive integer token budget (default 4000).' },
       k: { type: 'number', description: 'Optional max ranked candidates to return (default 15).' },
       compact: { type: 'boolean', description: 'Return budgeted JSON candidates without embedded file skeletons.' },
       anchor: { type: 'string', description: 'With compact, limit candidates to dependencies of a known repository-relative file.' },
+      anchorMode: { type: 'string', description: 'Anchor traversal mode: outgoing (default) or both.' },
+      intent: { type: 'string', description: 'Optional intent route: auto, explore, test, impact, or trace.' },
+      changed: { type: 'array', items: { type: 'string' }, description: 'Optional modified file paths to fuse downstream callers and tests.' },
+      withSymbols: { type: 'boolean', description: 'With compact, attach top-3 query-ranked symbols and [startLine, endLine] spans.' },
+      excludeSeen: { type: 'array', items: { type: 'string' }, description: 'Optional seen relative file paths to partition behind unseen candidates.' },
+      includeTests: { type: 'boolean', description: 'Include test files in candidate pool.' },
+      rerank: { type: 'boolean', description: 'Optional HTTP /v1/rerank cross-encoder second-stage RRF.' },
+      rerankTop: { type: 'number', description: 'Optional candidate pool size for reranker (default 50).' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
     output: {
@@ -177,8 +186,24 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       }
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const k = checkOptionalPosInt(args.k, 'k', ToolArgsError);
+      const rerankTop = checkOptionalPosInt(args.rerankTop, 'rerankTop', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdLocate(root, { adapter, query: args.query, budget, k, compact: args.compact, anchor: args.anchor });
+      const res = await cmdLocateAsync(root, {
+        adapter,
+        query: args.query,
+        budget,
+        k,
+        compact: args.compact,
+        anchor: args.anchor,
+        anchorMode: args.anchorMode,
+        intent: args.intent,
+        changed: args.changed,
+        withSymbols: args.withSymbols,
+        excludeSeen: args.excludeSeen,
+        includeTests: args.includeTests,
+        rerank: args.rerank,
+        rerankTop
+      });
       const view = res.stdout || res.stderr || 'locate failed';
       const items = (res.results || []).map((r) => ({ file: r.file, score: r.score, group: r.contract, reason: r.reason }));
       return { ok: res.exitCode === 0, root, tokens: res.tokens ?? estimateTokens(view), results: items, view };

@@ -9,9 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runBenchmarkSuite } from '../../ZoomCockpit/bench/nav-eval.mjs';
-import { evaluateSkeletonCorpus } from '../../ZoomCockpit/bench/skeleton-eval.mjs';
-import { closeAllCbmHandles, resolveCbmBinary } from '../../ZoomCockpit/src/index.mjs';
+import { runBenchmarkSuite } from '../bench/nav-eval.mjs';
+import { evaluateSkeletonCorpus } from '../bench/skeleton-eval.mjs';
+import { closeAllCbmHandles, resolveCbmBinary } from '../src/index.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const CACHE_REPOS_DIR = join(SCRIPT_DIR, '.wild-repos');

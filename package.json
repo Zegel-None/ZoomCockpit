@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-zoom-cockpit",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -42,12 +42,18 @@
     "node": ">=22.5.0"
   },
   "scripts": {
+    "dev": "node workbench/build.mjs && node workbench/server.mjs",
+    "start": "node workbench/server.mjs",
+    "build": "node workbench/build.mjs",
+    "lint": "node workbench/lint.mjs",
     "test": "vitest run",
     "bench": "node bench/nav-eval.mjs --suite polyglot",
     "bench:skeleton": "node bench/skeleton-eval.mjs",
     "setup": "node bin/zoom-cockpit.mjs setup"
   },
   "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5",
     "vitest": "^3.0.0"
   }
 }

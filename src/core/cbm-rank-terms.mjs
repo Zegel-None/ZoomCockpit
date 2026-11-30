@@ -1,4 +1,4 @@
-// 多语言任务查询切词、双粒 BM25 种子与符号打分内核（L1 无头内核，<= 260 行）
+// Multi-language query tokenization, SQLite FTS5 seed scoring, and CBM symbol channel ranker (L1 headless core, zero magic numbers)
 import { existsSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import { walk } from '../shared/fs-walk.mjs';
@@ -11,10 +11,12 @@ import {
   tokenizeDualText
 } from './body-bm25.mjs';
 
-const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|pyi|go|rs|java|kt|rb|php|c|cpp|cc|h|hpp|cs|swift|scala)$/i;
+const RANK_SRC_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|mts|cts|py|pyi|go|rs|java|kt|kts|rb|php|c|cpp|cc|cxx|h|hpp|cs|swift|scala)$/i;
 const RANK_EXCLUDE_RE = /(?:^|\/)(?:tests?|__tests__|spec|bench\/fixtures|归档|参考|设计|证据|node_modules|\.git|\.donegate|\.cockpit|\.dsh|\.stryker-tmp|reports|coverage)(?:\/|$)|-fixtures\.[a-z0-9]+$|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
 const SEED_TERMS_MAP = new WeakMap();
 const SEED_META_MAP = new WeakMap();
+const CORMACK_RRF_K = 60;
+const SEEN_EPSILON = 1e-9;
 
 export function isRankSourceFile(relPath, { includeTests = false } = {}) {
   const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -40,21 +42,17 @@ export function getSeedMeta(seeds) {
   return SEED_META_MAP.get(seeds) || null;
 }
 
-function pushTermWeight(termMap, term, weight, isCjkGram) {
-  const prev = termMap.get(term);
-  if (prev === undefined || weight > prev.weight) {
-    termMap.set(term, { term, weight, isCjkGram });
-  }
-}
-
 export function tokenizeRankQuery(query) {
   const raw = String(query || '');
   const termMap = new Map();
   for (const item of tokenizeDualText(raw, { includeCjkGrams: true, keepMeta: true })) {
     if (BODY_STOP_WORDS.has(item.term)) continue;
     if (item.term.charCodeAt(0) <= 127 && item.term.length <= 2 && !item.isCompound) continue;
-    const w = item.isCjkGram ? 0.25 : (item.isCompound ? 1.35 : 1.0);
-    pushTermWeight(termMap, item.term, w, item.isCjkGram);
+    if (!termMap.has(item.term)) {
+      termMap.set(item.term, { term: item.term, weight: 1, isCompound: item.isCompound, isCjkGram: item.isCjkGram });
+    } else if (item.isCompound) {
+      termMap.get(item.term).isCompound = true;
+    }
   }
   return [...termMap.values()];
 }
@@ -86,7 +84,7 @@ function queryFtsFileRanks(handle, term, fileSet, stableTies, includeTests) {
   const ftsTerm = `"${term.replace(/"/g, '')}"`;
   let rows = [];
   try {
-    // SQLite row IDs can follow index creation order. Equal scores need a stable file key.
+    // SQLite row IDs can follow index creation order. Equal scores need a stable file key when requested.
     const ties = stableTies ? ', n.file_path ASC' : '';
     const testClause = includeTests ? '' : " AND n.file_path NOT LIKE 'tests/%'";
     rows = handle.db.prepare(
@@ -99,25 +97,39 @@ function queryFtsFileRanks(handle, term, fileSet, stableTies, includeTests) {
   for (const r of rows) {
     const norm = String(r.file_path || '').replace(/\\/g, '/');
     if (!fileSet.has(norm) || ranks.has(norm)) continue;
-    ranks.set(norm, 1 / (1 + idx));
+    ranks.set(norm, 1 / (CORMACK_RRF_K + idx + 1));
     idx++;
   }
   return ranks;
 }
 
-function queryExactSymbolFiles(handle, lowerName, fileSet) {
-  const hits = [];
-  if (!handle || !lowerName) return hits;
-  try {
-    const rows = handle.db.prepare(
-      "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND lower(name) = ? AND label IN ('Function', 'Method', 'Class', 'Interface', 'Type', 'Struct') AND file_path != '' ORDER BY file_path ASC LIMIT 40"
-    ).all(handle.project, lowerName);
-    for (const r of rows) {
-      const norm = String(r.file_path || '').replace(/\\/g, '/');
-      if (fileSet.has(norm)) hits.push(norm);
+function queryExactSymbolRanks(handle, entities, fileSet, totalFiles) {
+  const dfWeighted = new Map();
+  if (!handle || entities.length === 0) return [];
+  for (const ent of entities) {
+    if (!ent) continue;
+    try {
+      const rows = handle.db.prepare(
+        "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND lower(name) = ? AND label IN ('Function', 'Method', 'Class', 'Interface', 'Type', 'Struct') AND file_path != '' ORDER BY file_path ASC LIMIT 60"
+      ).all(handle.project, ent);
+      const hits = [];
+      for (const r of rows) {
+        const norm = String(r.file_path || '').replace(/\\/g, '/');
+        if (fileSet.has(norm)) hits.push(norm);
+      }
+      if (hits.length === 0) continue;
+      // Standard Aider RepoMap IDF: ln(1 + N / (df + 1)) — zero magic multiplier
+      const idf = Math.log(1 + totalFiles / (hits.length + 1));
+      for (const f of hits) {
+        dfWeighted.set(f, (dfWeighted.get(f) || 0) + idf);
+      }
+    } catch {
+      // Ignore schema differences on minimal synthetic test DBs
     }
-  } catch { /* ignore schema differences on minimal test DBs */ }
-  return hits;
+  }
+  return [...dfWeighted.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([file], i) => ({ file, rank: i + 1 }));
 }
 
 export function scoreSymbolSeeds(handle, query, files, opts = {}) {
@@ -125,11 +137,7 @@ export function scoreSymbolSeeds(handle, query, files, opts = {}) {
   if (!handle || totalFiles === 0) return { scores: new Map(), rawByFile: new Map(), ranked: [] };
 
   const signals = opts.signals || extractQuerySignals(query);
-  const terms = tokenizeRankQuery(query)
-    .filter((t) => !t.isCjkGram)
-    .sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term))
-    .slice(0, 18);
-  if (terms.length === 0 && signals.entityWhole.size === 0) {
+  if (signals.entityWhole.size === 0) {
     return { scores: new Map(), rawByFile: new Map(), ranked: [] };
   }
 
@@ -137,39 +145,53 @@ export function scoreSymbolSeeds(handle, query, files, opts = {}) {
   const excludeSet = opts.excludeFiles
     ? new Set([...opts.excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
     : null;
-  const rawScore = new Map();
 
-  for (const ent of [...signals.entityWhole].slice(0, 20)) {
-    const exactFiles = queryExactSymbolFiles(handle, ent, fileSet);
-    if (exactFiles.length === 0) continue;
-    const idf = Math.log(1 + (totalFiles - exactFiles.length + 0.5) / (exactFiles.length + 0.5));
-    for (const f of exactFiles) rawScore.set(f, (rawScore.get(f) || 0) + 3.6 * idf);
+  // Strictly score exact AST symbol definitions (`Function`, `Method`, `Class`, `Interface`, `Type`, `Struct`)
+  // so generic subwords do not double-vote across both `chunks_fts` and `symbol` channels in RRF(k=60).
+  const exactRanks = queryExactSymbolRanks(handle, [...signals.entityWhole].slice(0, 24), fileSet, totalFiles);
+  const rrfMap = new Map();
+  for (const { file, rank } of exactRanks) {
+    rrfMap.set(file, 1 / (CORMACK_RRF_K + rank));
   }
+  if (rrfMap.size === 0) return { scores: new Map(), rawByFile: new Map(), ranked: [] };
 
-  for (const t of terms) {
-    const ftsRanks = queryFtsFileRanks(handle, t.term, fileSet, Boolean(opts.stableFtsTies), Boolean(opts.includeTests));
-    if (ftsRanks.size === 0) continue;
-    const idf = Math.log(1 + (totalFiles - ftsRanks.size + 0.5) / (ftsRanks.size + 0.5));
-    for (const [f, r] of ftsRanks) {
-      rawScore.set(f, (rawScore.get(f) || 0) + r * 1.8 * idf * t.weight);
-    }
+  const unseen = [];
+  const seen = [];
+  for (const [f, val] of rrfMap.entries()) {
+    if (excludeSet && excludeSet.has(f)) seen.push([f, val]);
+    else unseen.push([f, val]);
   }
+  unseen.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  seen.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   const rawByFile = new Map();
   const scores = new Map();
-  let sum = 0;
-  for (const [f, base] of rawScore) {
-    const val = base * (excludeSet && excludeSet.has(f) ? 0.15 : 1.0);
-    if (val <= 0) continue;
-    rawByFile.set(f, val);
-    scores.set(f, val);
-    sum += val;
+  if (unseen.length > 0) {
+    let sum = 0;
+    for (const [, val] of unseen) sum += val;
+    for (const [f, val] of unseen) {
+      rawByFile.set(f, val);
+      scores.set(f, val / sum);
+    }
+    for (let i = 0; i < seen.length; i++) {
+      const [f] = seen[i];
+      const eps = SEEN_EPSILON / (1 + i);
+      rawByFile.set(f, eps);
+      scores.set(f, eps);
+    }
+  } else {
+    let sum = 0;
+    for (const [, val] of seen) sum += val;
+    for (const [f, val] of seen) {
+      rawByFile.set(f, val);
+      scores.set(f, val / sum);
+    }
   }
-  if (sum <= 0) return { scores: new Map(), rawByFile: new Map(), ranked: [] };
-  for (const [f, val] of scores) scores.set(f, val / sum);
-  const ranked = [...scores.entries()]
-    .map(([file, score]) => ({ file, score, rawScore: rawByFile.get(file) || 0 }))
-    .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
+
+  const ranked = [
+    ...unseen.map(([file, raw]) => ({ file, score: scores.get(file) || 0, rawScore: raw, seen: false })),
+    ...seen.map(([file]) => ({ file, score: scores.get(file) || 0, rawScore: rawByFile.get(file) || 0, seen: true }))
+  ];
   return { scores, rawByFile, ranked };
 }
 
@@ -180,12 +202,12 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
 
   const signals = opts.signals || extractQuerySignals(query);
   const ftsByTerm = new Map();
-  if (handle && opts.includeFts !== false) {
+  // Preserve explicit nodes_fts tie-order channel when projectRoot is null or synthetic fileHeaders are passed
+  if (handle && opts.includeFts !== false && (!projectRoot || opts.fileHeaders)) {
     const fileSet = new Set(files);
     const ftsTerms = tokenizeRankQuery(query)
       .filter((t) => !t.isCjkGram)
-      .sort((a, b) => b.weight - a.weight || a.term.localeCompare(b.term))
-      .slice(0, 18);
+      .slice(0, 24);
     for (const t of ftsTerms) {
       const ranks = queryFtsFileRanks(handle, t.term, fileSet, Boolean(opts.stableFtsTies), Boolean(opts.includeTests));
       if (ranks.size > 0) ftsByTerm.set(t.term, ranks);
@@ -197,6 +219,7 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
     fileHeaders: opts.fileHeaders,
     excludeFiles: opts.excludeFiles,
     ftsByTerm: ftsByTerm.size > 0 ? ftsByTerm : null,
+    handle,
     intent: opts.intent || 'explore'
   });
   if (bm25.scores.size === 0) return new Map();
@@ -206,6 +229,8 @@ export function scoreSeeds(projectRoot, query, opts = {}) {
     rawByFile: bm25.rawByFile,
     termCount: bm25.termCount,
     ranked: bm25.ranked,
+    functionsByFile: bm25.functionsByFile,
+    structuredRanked: bm25.structuredRanked,
     signals: bm25.signals
   });
   return bm25.scores;

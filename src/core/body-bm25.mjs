@@ -1,11 +1,18 @@
-// 双粒标识符切词 + 规则化查询结构抽取 + 全文 Okapi BM25 检索内核（零模型零依赖，<= 320 行）
+// Dual-grain identifier tokenizer + multi-language query signal extraction + C-native SQLite FTS5 BM25 wrapper (zero external deps, zero magic weights)
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  extractExplicitPathsAndBasenames,
+  parseMultiLangStackFrames,
+  rankStructuredPathChannel
+} from './stacktrace-signals.mjs';
+import { querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
 
 const BODY_CACHE = new Map();
 const BODY_CACHE_MAX = 4096;
 const MAX_BODY_BYTES = 65536;
-const MAX_QUERY_TERMS = 80;
+const MAX_QUERY_TERMS = 64;
+const CORMACK_RRF_K = 60;
+const SEEN_EPSILON = 1e-9;
 
 export const BODY_STOP_WORDS = new Set([
   'the', 'a', 'an', 'to', 'of', 'and', 'or', 'for', 'in', 'on', 'at', 'by',
@@ -25,20 +32,12 @@ export const BODY_STOP_WORDS = new Set([
   'expected', 'actual', 'behavior', 'reproduce', 'steps', 'version', 'please', 'thanks'
 ]);
 
-const GENERIC_BASENAMES = new Set([
-  '__init__.py', 'index.js', 'index.ts', 'index.mjs', 'index.cjs', 'index.tsx',
-  'main.py', 'main.go', 'main.rs', 'main.ts', 'main.js', 'mod.rs', 'lib.rs',
-  'setup.py', 'conftest.py', 'utils.py', 'util.py', 'types.ts', 'types.py',
-  'common.py', 'helpers.py', 'base.py', 'init.py', 'app.py', 'config.py'
-]);
-
 const CODE_EXT_SET = new Set([
   'py', 'pyi', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
-  'go', 'rs', 'java', 'kt', 'rb', 'php', 'cs', 'c', 'cc', 'cpp', 'h', 'hpp', 'swift', 'scala'
+  'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs', 'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala'
 ]);
 
 const DEF_SYMBOL_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:async\s+)?(?:def|class|function|func|fn|struct|interface|type|enum|trait|protocol|module|const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
-const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|spec)(?:\/|$)|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i;
 
 function splitSubwords(raw) {
   const cleaned = raw.replace(/^_+|_+$/g, '');
@@ -46,8 +45,7 @@ function splitSubwords(raw) {
   const expanded = cleaned
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
-  const parts = expanded.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  return parts.map((p) => p.toLowerCase());
+  return expanded.split(/[^A-Za-z0-9]+/).filter(Boolean).map((p) => p.toLowerCase());
 }
 
 export function isCompoundIdentifier(raw) {
@@ -61,7 +59,7 @@ export function isCompoundIdentifier(raw) {
 export function tokenizeDualText(rawText, { includeCjkGrams = false, keepMeta = false } = {}) {
   const text = String(rawText || '');
   const out = [];
-  for (const m of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*|[\u4e00-\u9fff]+/g)) {
+  for (const m of text.matchAll(/[A-Za-z0-9_]+|[\u4e00-\u9fff]+/g)) {
     const raw = m[0];
     if (raw.charCodeAt(0) > 127) {
       out.push(keepMeta ? { term: raw, isCompound: false, isCjkGram: false } : raw);
@@ -73,15 +71,20 @@ export function tokenizeDualText(rawText, { includeCjkGrams = false, keepMeta = 
       }
       continue;
     }
+    if (/^\d+$/.test(raw)) {
+      if (raw.length >= 3 && raw.length <= 6) {
+        out.push(keepMeta ? { term: raw, isCompound: false, isCjkGram: false } : raw);
+      }
+      continue;
+    }
     const low = raw.toLowerCase();
     const compound = isCompoundIdentifier(raw);
     if (low.length >= 2 && !BODY_STOP_WORDS.has(low)) {
       out.push(keepMeta ? { term: low, isCompound: compound, isCjkGram: false } : low);
     }
     if (compound) {
-      const subs = splitSubwords(raw);
-      for (const sub of subs) {
-        if (sub.length >= 2 && sub !== low && !BODY_STOP_WORDS.has(sub)) {
+      for (const sub of splitSubwords(raw)) {
+        if (sub.length >= 2 && sub !== low && !/^\d+$/.test(sub) && !BODY_STOP_WORDS.has(sub)) {
           out.push(keepMeta ? { term: sub, isCompound: false, isCjkGram: false } : sub);
         }
       }
@@ -90,22 +93,25 @@ export function tokenizeDualText(rawText, { includeCjkGrams = false, keepMeta = 
   return out;
 }
 
-function normalizeCandidatePath(rawPath) {
-  let p = String(rawPath || '').trim().replace(/\\/g, '/');
-  p = p.replace(/^[A-Za-z]:\//, '').replace(/^\/+/, '').replace(/^\.\//, '');
-  if (/^[ab]\//.test(p) && p.indexOf('/', 2) > 0) p = p.slice(2);
-  if (!p || p.includes('..') || /(?:^|\/)(?:site-packages|dist-packages|node_modules|usr\/lib|lib\/python\d)/i.test(p)) {
-    return '';
-  }
-  return p;
-}
-
 export function extractQuerySignals(query) {
   const raw = String(query || '');
-  const explicitPaths = new Set();
-  const stackFiles = new Set();
-  const basenames = new Set();
-  const entityWhole = new Set();
+  const stackFrames = parseMultiLangStackFrames(raw);
+  const { explicitPaths, basenames } = extractExplicitPathsAndBasenames(raw);
+
+  const stackFiles = [];
+  const seenStackFile = new Set();
+  const stackSymbols = new Set();
+  for (const f of stackFrames) {
+    if (!seenStackFile.has(f.lowerFile)) {
+      seenStackFile.add(f.lowerFile);
+      stackFiles.push(f.lowerFile);
+    }
+    if (f.methodName && f.methodName.length >= 2) {
+      stackSymbols.add(f.methodName.toLowerCase());
+    }
+  }
+
+  const entityWhole = new Set(stackSymbols);
   const entitySub = new Set();
 
   const recordEntity = (ident) => {
@@ -117,31 +123,6 @@ export function extractQuerySignals(query) {
       }
     }
   };
-
-  for (const m of raw.matchAll(/File\s+"([^"\n]+\.[A-Za-z0-9]{1,8})"(?:,\s*line\s+\d+)?/g)) {
-    const norm = normalizeCandidatePath(m[1]);
-    if (norm) stackFiles.add(norm.toLowerCase());
-  }
-  for (const m of raw.matchAll(/(?:at\s+[^\n(]*\(|^|[\s"'`(])([A-Za-z0-9_./\\-]+\.(?:py|pyi|js|mjs|cjs|ts|tsx|jsx|go|rs|java|kt|rb|php|cs|c|cc|cpp|h|hpp)):(\d+)(?::\d+)?/gm)) {
-    const norm = normalizeCandidatePath(m[1]);
-    if (norm) stackFiles.add(norm.toLowerCase());
-  }
-
-  for (const m of raw.matchAll(/(?:^|[\s"'`(\[=:,])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.([A-Za-z0-9]{1,8}))(?=[\s"'`)\],:;]|$)/g)) {
-    const idx = m.index ?? 0;
-    const prefix = raw.slice(Math.max(0, idx - 8), idx + 2);
-    if (/https?:\/\/?$/i.test(prefix)) continue;
-    if (!CODE_EXT_SET.has(m[2].toLowerCase())) continue;
-    const norm = normalizeCandidatePath(m[1]);
-    if (norm) explicitPaths.add(norm.toLowerCase());
-  }
-
-  for (const m of raw.matchAll(/\b([A-Za-z0-9_.-]+\.([A-Za-z0-9]{1,8}))\b/g)) {
-    const ext = m[2].toLowerCase();
-    if (!CODE_EXT_SET.has(ext)) continue;
-    const base = m[1].toLowerCase();
-    if (!GENERIC_BASENAMES.has(base) && base.length >= 5) basenames.add(base);
-  }
 
   for (const m of raw.matchAll(/`([^`\n]{2,140})`/g)) {
     for (const id of m[1].matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
@@ -161,14 +142,18 @@ export function extractQuerySignals(query) {
     }
   }
 
-  const hasStackTrace = /Traceback \(most recent call last\):/i.test(raw)
-    || /^\s+at\s+\S+\s+\([^)]+:\d+/m.test(raw)
-    || stackFiles.size >= 2;
+  const isPythonTraceback = /Traceback \(most recent call last\):/i.test(raw);
+  const hasStackTrace = isPythonTraceback
+    || stackFrames.some((f) => f.lang !== 'diagnostic')
+    || stackFiles.length >= 2;
 
   return {
-    explicitPaths: [...explicitPaths],
-    stackFiles: [...stackFiles],
-    basenames: [...basenames],
+    explicitPaths,
+    stackFiles,
+    stackFrames,
+    stackSymbols: [...stackSymbols],
+    stackInnermostLast: isPythonTraceback,
+    basenames,
     entityWhole,
     entitySub,
     hasStackTrace
@@ -277,156 +262,173 @@ export function readCachedBodyDoc(absPath, maxBytes = MAX_BODY_BYTES) {
   return entry;
 }
 
-function buildWeightedQueryTerms(query, signals) {
+function collectDistinctQueryTerms(query) {
   const tokens = tokenizeDualText(query, { includeCjkGrams: true, keepMeta: true });
-  const freq = new Map();
+  const map = new Map();
   for (const item of tokens) {
-    const prev = freq.get(item.term);
+    const prev = map.get(item.term);
     if (!prev) {
-      freq.set(item.term, { term: item.term, count: 1, isCompound: item.isCompound, isCjkGram: item.isCjkGram });
+      map.set(item.term, { term: item.term, isCompound: item.isCompound, isCjkGram: item.isCjkGram, count: 1 });
     } else {
       prev.count++;
       if (item.isCompound) prev.isCompound = true;
       if (!item.isCjkGram) prev.isCjkGram = false;
     }
   }
-  const hasEntities = signals.entityWhole.size > 0;
-  const list = [];
-  for (const rec of freq.values()) {
-    const qtfW = Math.min(2.2, 1 + 0.5 * Math.log1p(rec.count - 1));
-    const compoundW = rec.isCompound ? 1.35 : 1.0;
-    const entityW = !hasEntities
-      ? 1.0
-      : (signals.entityWhole.has(rec.term) ? 1.55 : (signals.entitySub.has(rec.term) ? 1.2 : 1.0));
-    const cjkW = rec.isCjkGram ? 0.25 : 1.0;
-    list.push({
-      term: rec.term,
-      isCjkGram: rec.isCjkGram,
-      isCompound: rec.isCompound,
-      qWeight: qtfW * compoundW * entityW * cjkW
-    });
-  }
-  list.sort((a, b) => b.qWeight - a.qWeight || a.term.localeCompare(b.term));
+  // Prefer full identifiers and non-CJK-gram words first when query exceeds 64 unique terms
+  const list = [...map.values()].sort((a, b) => (
+    Number(a.isCjkGram) - Number(b.isCjkGram)
+    || Number(b.isCompound) - Number(a.isCompound)
+    || b.count - a.count
+    || a.term.localeCompare(b.term)
+  ));
   return list.slice(0, MAX_QUERY_TERMS);
-}
-
-function resolveDocForFile(projectRoot, file, fileHeaders) {
-  if (fileHeaders instanceof Map && fileHeaders.has(file)) {
-    const h = String(fileHeaders.get(file) || '');
-    return { header: h.toLowerCase(), headerTf: countTokensMap(tokenizeDualText(h)), symbolTf: new Map(), bodyTf: new Map(), bodyLen: 1 };
-  }
-  if (fileHeaders && typeof fileHeaders === 'object' && Object.hasOwn(fileHeaders, file)) {
-    const h = String(fileHeaders[file] || '');
-    return { header: h.toLowerCase(), headerTf: countTokensMap(tokenizeDualText(h)), symbolTf: new Map(), bodyTf: new Map(), bodyLen: 1 };
-  }
-  return projectRoot
-    ? readCachedBodyDoc(join(projectRoot, file))
-    : { header: '', headerTf: new Map(), symbolTf: new Map(), bodyTf: new Map(), bodyLen: 1 };
-}
-
-function computeStructuredPathBonus(lowerFile, signals, intent, scale) {
-  const isTest = TEST_FILE_RE.test(lowerFile);
-  const tracePenalty = (intent === 'trace' && isTest) ? 0.45 : 1.0;
-  for (const p of signals.explicitPaths) {
-    if (lowerFile === p || lowerFile.endsWith(`/${p}`)) return 3.2 * scale * tracePenalty;
-  }
-  for (const p of signals.stackFiles) {
-    if (lowerFile === p || lowerFile.endsWith(`/${p}`)) return 2.4 * scale * tracePenalty;
-  }
-  const slash = lowerFile.lastIndexOf('/');
-  const base = slash >= 0 ? lowerFile.slice(slash + 1) : lowerFile;
-  if (signals.basenames.includes(base)) return 1.0 * scale * tracePenalty;
-  return 0;
 }
 
 export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
   const signals = opts.signals || extractQuerySignals(query);
-  const terms = buildWeightedQueryTerms(query, signals);
+  const terms = collectDistinctQueryTerms(query);
   const totalFiles = files.length;
-  if (totalFiles === 0 || (terms.length === 0 && signals.explicitPaths.length === 0 && signals.stackFiles.length === 0)) {
-    return { scores: new Map(), rawByFile: new Map(), ranked: [], matchedTerms: new Map(), signals, maxRaw: 0, termCount: terms.length };
+  if (totalFiles === 0 || (terms.length === 0 && signals.explicitPaths.length === 0 && signals.stackFiles.length === 0 && signals.basenames.length === 0)) {
+    return {
+      scores: new Map(),
+      rawByFile: new Map(),
+      ranked: [],
+      matchedTerms: new Map(),
+      functionsByFile: new Map(),
+      structuredRanked: [],
+      signals,
+      maxRaw: 0,
+      termCount: terms.length
+    };
   }
 
   const excludeSet = opts.excludeFiles
     ? new Set([...opts.excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
     : null;
-  const ftsByTerm = opts.ftsByTerm || null;
   const intent = opts.intent || 'explore';
 
-  const docs = files.map((file) => {
-    const doc = resolveDocForFile(projectRoot, file, opts.fileHeaders);
-    const pathTf = countTokensMap(tokenizeDualText(file));
-    return { file, lowerFile: file.toLowerCase(), pathTf, ...doc };
+  // 1. Native SQLite C-engine FTS5 bm25() over AST symbol chunks + file chunks
+  const ftsRes = querySqliteFtsChunks(projectRoot, terms, files, tokenizeDualText, {
+    fileHeaders: opts.fileHeaders,
+    handle: opts.handle || null
   });
 
-  const bodyLenSum = docs.reduce((acc, d) => acc + d.bodyLen, 0);
-  const avgBodyLen = Math.max(1, bodyLenSum / docs.length);
-  const k1 = 1.5;
-  const b = 0.75;
+  const rawScore = new Map(ftsRes.rawByFile);
+  const matchedTerms = new Map(ftsRes.matchedTerms);
 
-  const rawScore = new Map();
-  const matchedTerms = new Map();
-
-  for (const t of terms) {
-    const ftsRanks = ftsByTerm ? ftsByTerm.get(t.term) : null;
-    const hits = [];
-    for (const d of docs) {
-      const ftsR = ftsRanks ? (ftsRanks.get(d.file) || 0) : 0;
-      const pTf = d.pathTf.get(t.term) || 0;
-      const hTf = (d.headerTf.get(t.term) || 0) + (d.symbolTf.get(t.term) || 0);
-      const bTf = t.isCjkGram ? 0 : (d.bodyTf.get(t.term) || 0);
-      const cjkHdrHit = (t.isCjkGram && d.header.includes(t.term)) ? 1 : 0;
-      if (ftsR === 0 && pTf === 0 && hTf === 0 && bTf === 0 && cjkHdrHit === 0) continue;
-
-      let s = ftsR * 1.8;
-      if (pTf > 0) s += 2.8 * ((pTf * 2.2) / (pTf + 1.2));
-      if (hTf > 0) s += 2.0 * ((hTf * 2.2) / (hTf + 1.2));
-      else if (cjkHdrHit > 0) s += 1.6;
-      if (bTf > 0) {
-        s += (bTf * (k1 + 1)) / (bTf + k1 * (1 - b + b * (d.bodyLen / avgBodyLen)));
-      }
-      if (s > 0) hits.push({ file: d.file, s });
-    }
-    if (hits.length === 0) continue;
-    const idf = Math.log(1 + (totalFiles - hits.length + 0.5) / (hits.length + 0.5));
-    for (const h of hits) {
-      rawScore.set(h.file, (rawScore.get(h.file) || 0) + h.s * idf * t.qWeight);
-      const list = matchedTerms.get(h.file) || [];
-      if (!t.isCjkGram) list.push(t.term);
-      matchedTerms.set(h.file, list);
-    }
-  }
-
-  const bonusScale = Math.max(2.0, Math.log(1 + totalFiles));
-  if (signals.explicitPaths.length > 0 || signals.stackFiles.length > 0 || signals.basenames.length > 0) {
-    for (const d of docs) {
-      const bonus = computeStructuredPathBonus(d.lowerFile, signals, intent, bonusScale);
-      if (bonus > 0) {
-        rawScore.set(d.file, (rawScore.get(d.file) || 0) + bonus);
-        if (!matchedTerms.has(d.file)) matchedTerms.set(d.file, [d.file.split('/').pop()]);
+  // 2. External nodes_fts reciprocal-rank channel (supports synthetic in-memory DBs with empty fileHeaders)
+  if (opts.ftsByTerm && opts.ftsByTerm.size > 0) {
+    for (const [term, rankMap] of opts.ftsByTerm.entries()) {
+      for (const [file, rr] of rankMap.entries()) {
+        rawScore.set(file, (rawScore.get(file) || 0) + rr);
+        const list = matchedTerms.get(file) || [];
+        if (!list.includes(term)) list.push(term);
+        matchedTerms.set(file, list);
       }
     }
   }
+
+  // 3. Structured path / stacktrace channel fused via unweighted Cormack RRF(k=60) when no CBM RRF stage follows
+  const structuredRanked = rankStructuredPathChannel(files, signals, { intent });
+  if (structuredRanked.length > 0) {
+    // Convert rawScore to rank order and fuse with structuredRanked via unweighted RRF(k=60) if rawScore exists,
+    // or use pure reciprocal rank when only structured path matched.
+    if (rawScore.size === 0) {
+      for (const item of structuredRanked) {
+        rawScore.set(item.file, 1 / (CORMACK_RRF_K + item.rank));
+        matchedTerms.set(item.file, [item.file.split('/').pop()]);
+      }
+    } else {
+      const ftsOrder = [...rawScore.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const ftsRankMap = new Map(ftsOrder.map(([f], i) => [f, i + 1]));
+      const structRankMap = new Map(structuredRanked.map((s) => [s.file, s.rank]));
+      const allMatched = new Set([...ftsRankMap.keys(), ...structRankMap.keys()]);
+      for (const f of allMatched) {
+        let rrf = 0;
+        const rFts = ftsRankMap.get(f);
+        const rStr = structRankMap.get(f);
+        if (rFts) rrf += 1 / (CORMACK_RRF_K + rFts);
+        if (rStr) rrf += 1 / (CORMACK_RRF_K + rStr);
+        rawScore.set(f, rrf);
+        if (!matchedTerms.has(f)) matchedTerms.set(f, [f.split('/').pop()]);
+      }
+    }
+  }
+
+  if (rawScore.size === 0) {
+    return {
+      scores: new Map(),
+      rawByFile: new Map(),
+      ranked: [],
+      matchedTerms,
+      functionsByFile: ftsRes.functionsByFile,
+      structuredRanked,
+      signals,
+      maxRaw: 0,
+      termCount: terms.length
+    };
+  }
+
+  // 4. SERBench deterministic Set-Complement partitioning for excludeFiles (seen read-mask)
+  const unseenEntries = [];
+  const seenEntries = [];
+  for (const [file, val] of rawScore.entries()) {
+    if (!(val > 0)) continue;
+    if (excludeSet && excludeSet.has(file)) seenEntries.push([file, val]);
+    else unseenEntries.push([file, val]);
+  }
+  unseenEntries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  seenEntries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   const rawByFile = new Map();
   const scores = new Map();
-  let sum = 0;
   let maxRaw = 0;
-  for (const [file, base] of rawScore) {
-    const seenFactor = excludeSet && excludeSet.has(file) ? 0.15 : 1.0;
-    const adjusted = base * seenFactor;
-    if (adjusted <= 0) continue;
-    if (adjusted > maxRaw) maxRaw = adjusted;
-    rawByFile.set(file, adjusted);
-    scores.set(file, adjusted);
-    sum += adjusted;
+
+  if (unseenEntries.length > 0) {
+    let unseenSum = 0;
+    for (const [, val] of unseenEntries) {
+      unseenSum += val;
+      if (val > maxRaw) maxRaw = val;
+    }
+    for (const [file, val] of unseenEntries) {
+      rawByFile.set(file, val);
+      scores.set(file, val / unseenSum);
+    }
+    // Seen files sit strictly behind all unseen files with deterministic infinitesimal tie-break order
+    for (let i = 0; i < seenEntries.length; i++) {
+      const [file, val] = seenEntries[i];
+      const eps = SEEN_EPSILON / (1 + i);
+      rawByFile.set(file, eps);
+      scores.set(file, eps);
+      if (val > maxRaw) maxRaw = val;
+    }
+  } else {
+    let seenSum = 0;
+    for (const [, val] of seenEntries) {
+      seenSum += val;
+      if (val > maxRaw) maxRaw = val;
+    }
+    for (const [file, val] of seenEntries) {
+      rawByFile.set(file, val);
+      scores.set(file, val / seenSum);
+    }
   }
-  if (sum <= 0) {
-    return { scores: new Map(), rawByFile: new Map(), ranked: [], matchedTerms, signals, maxRaw: 0, termCount: terms.length };
-  }
-  for (const [file, val] of scores) scores.set(file, val / sum);
-  const ranked = [...scores.entries()]
-    .map(([file, score]) => ({ file, score, rawScore: rawByFile.get(file) || 0 }))
-    .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-  return { scores, rawByFile, ranked, matchedTerms, signals, maxRaw, termCount: terms.length };
+
+  const ranked = [
+    ...unseenEntries.map(([file, raw]) => ({ file, score: scores.get(file) || 0, rawScore: raw, seen: false })),
+    ...seenEntries.map(([file]) => ({ file, score: scores.get(file) || 0, rawScore: rawByFile.get(file) || 0, seen: true }))
+  ];
+
+  return {
+    scores,
+    rawByFile,
+    ranked,
+    matchedTerms,
+    functionsByFile: ftsRes.functionsByFile,
+    structuredRanked,
+    signals,
+    maxRaw,
+    termCount: terms.length
+  };
 }

@@ -3,6 +3,8 @@ export * from './cockpit-cache.mjs';
 export * from './cbm-export-truth.mjs';
 export * from './cbm-edge-trust.mjs';
 export * from './cockpit-cbm.mjs';
+export * from './stacktrace-signals.mjs';
+export * from './sqlite-fts-engine.mjs';
 export * from './body-bm25.mjs';
 export * from './cbm-rank-terms.mjs';
 export * from './repomap-lite.mjs';

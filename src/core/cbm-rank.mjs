@@ -1,24 +1,25 @@
-// CBM 文件级加权图谱与入度阻尼个性化 PageRank 排序内核（L1 无头内核，<= 350 行）
+// Symbol-level IDF*sqrt(tf) Personalized PageRank (LocAgent / RepoGraph MIT + Aider Apache-2.0) + Unweighted Cormack RRF(k=60)
 import { applyExportTruthToSymbols, isPhantomHubTarget, readExportTruth } from './cbm-export-truth.mjs';
 import { buildCallEdgeTrustContext, classifyCallEdge } from './cbm-edge-trust.mjs';
 import { openCbmGraphHandle } from './cockpit-cbm.mjs';
-import { estimateTokens, getSeedMatchedTerms, getSeedMeta, isRankSourceFile, scoreSeeds } from './cbm-rank-terms.mjs';
+import { estimateTokens, getSeedMatchedTerms, getSeedMeta, isRankSourceFile, scoreSeeds, tokenizeRankQuery } from './cbm-rank-terms.mjs';
 import { buildSourceTestEdges } from './repomap-lite.mjs';
+import { rankStructuredPathChannel } from './stacktrace-signals.mjs';
+import { tokenizeDualText } from './body-bm25.mjs';
+import { querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
 
 export { estimateTokens, scoreSeeds };
 
 const RANK_GRAPH_CACHE = new Map();
 const RANK_GRAPH_CACHE_MAX = 8;
 const SOURCE_DEPENDENCY_EDGES = new Set(['IMPORTS', 'CALLS', 'USAGE']);
+const STANDARD_PPR_ALPHA = 0.15; // Standard Brin & Page (1998) / Aider RepoMap damping d = 0.85
+const CORMACK_RRF_K = 60;        // Standard Cormack et al. (SIGIR 2009) Reciprocal Rank Fusion constant
 
-const RANK_EDGE_WEIGHTS = {
-  IMPORTS: 1.0,
-  CALLS: 0.8,
-  USAGE: 0.5,
-  FILE_CHANGES_WITH: 0.6,
-  SIMILAR_TO: 0.3,
-  SEMANTICALLY_RELATED: 0.3
-};
+function parseJsonPropsSafe(raw) {
+  if (!raw || raw === '{}') return {};
+  try { return JSON.parse(raw); } catch { return {}; }
+}
 
 function recordEdge(rawOut, viaSources, u, v, w, type, ownDirection) {
   rawOut[u].set(v, (rawOut[u].get(v) || 0) + w);
@@ -29,24 +30,25 @@ function recordEdge(rawOut, viaSources, u, v, w, type, ownDirection) {
   }
   let info = targetSources.get(u);
   if (!info || w > info.weight) {
-    info = { fromIdx: u, type, weight: w, forward: info?.forward };
+    info = { fromIdx: u, type, weight: w, forward: info?.forward, reverse: info?.reverse };
     targetSources.set(u, info);
   }
   if (ownDirection && SOURCE_DEPENDENCY_EDGES.has(type) && (!info.forward || w > info.forward.weight)) {
     info.forward = { type, weight: w };
   }
+  if (!ownDirection && SOURCE_DEPENDENCY_EDGES.has(type) && (!info.reverse || w > info.reverse.weight)) {
+    info.reverse = { type, weight: w };
+  }
 }
 
-function buildNormalizedAdjacency(rawOut, inDeg = null) {
+function buildNormalizedAdjacency(rawOut) {
   return rawOut.map((row) => {
     const outRow = new Map();
     let total = 0;
     for (const [v, sum] of row) {
-      const damp = inDeg && inDeg[v] > 1 ? (inDeg[v] ** 0.35) : 1;
-      const w = Math.log1p(sum) / damp;
-      if (w > 0) {
-        outRow.set(v, w);
-        total += w;
+      if (sum > 0) {
+        outRow.set(v, sum);
+        total += sum;
       }
     }
     if (total > 0) {
@@ -56,22 +58,35 @@ function buildNormalizedAdjacency(rawOut, inDeg = null) {
   });
 }
 
-function collectEdgeWeight(root, row, trustCtx) {
-  const base = RANK_EDGE_WEIGHTS[row.type];
-  if (!base) return 0;
-  const sf = String(row.sf || '').replace(/\\/g, '/');
-  const tf = String(row.tf || '').replace(/\\/g, '/');
-  if (row.type === 'CALLS') {
-    if (isPhantomHubTarget(root, { label: row.tLabel, file: tf, symbol: row.tName })
-      || classifyCallEdge(sf, tf, row.tName, trustCtx) === 'inferred') {
-      return base * 0.2;
+function buildCsrFromRowMaps(rowMaps) {
+  const n = rowMaps.length;
+  const rowPtr = new Int32Array(n + 1);
+  let nnz = 0;
+  for (let u = 0; u < n; u++) {
+    let valid = 0;
+    for (const w of rowMaps[u].values()) {
+      if (w > 0) valid++;
     }
-  } else if (row.type === 'USAGE') {
-    if (isPhantomHubTarget(root, { label: row.tLabel, file: tf, symbol: row.tName })) {
-      return base * 0.2;
+    nnz += valid;
+    rowPtr[u + 1] = nnz;
+  }
+  const colIdx = new Int32Array(nnz);
+  const val = new Float64Array(nnz);
+  let pos = 0;
+  for (let u = 0; u < n; u++) {
+    let sum = 0;
+    for (const w of rowMaps[u].values()) {
+      if (w > 0) sum += w;
+    }
+    if (sum <= 0) continue;
+    for (const [v, w] of rowMaps[u].entries()) {
+      if (!(w > 0)) continue;
+      colIdx[pos] = v;
+      val[pos] = w / sum;
+      pos++;
     }
   }
-  return base;
+  return { n, rowPtr, colIdx, val };
 }
 
 function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
@@ -79,37 +94,161 @@ function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
     "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
   ).all(h.project);
   const files = fileRows.map((r) => String(r.file_path).replace(/\\/g, '/')).filter((f) => isRankSourceFile(f, { includeTests }));
+  const totalFiles = files.length;
   const idx = new Map(files.map((f, i) => [f, i]));
   const rawOut = files.map(() => new Map());
-  const inDeg = new Float64Array(files.length);
   const viaSources = new Map();
-  if (files.length === 0) return { files, idx, out: rawOut, viaSources };
+  if (totalFiles === 0) return { files, idx, out: rawOut, viaSources, symGraph: null };
 
+  // 1. Load symbol nodes (Function, Method, Class, Struct, Interface, Type) for LocAgent/RepoGraph symbol-level PPR
+  const symRows = h.db.prepare(
+    "SELECT id, file_path, name, label, qualified_name, start_line, end_line FROM nodes WHERE project = ? AND label IN ('Function', 'Method', 'Class', 'Struct', 'Interface', 'Type') AND file_path != '' ORDER BY file_path ASC, start_line ASC, id ASC"
+  ).all(h.project);
+
+  const symNodes = [];
+  const nodeIdToSymIdx = new Map();
+  const fileSymbols = files.map(() => []);
+  const defCountByLowerName = new Map();
+
+  for (const r of symRows) {
+    const normFile = String(r.file_path || '').replace(/\\/g, '/');
+    const fileIdx = idx.get(normFile);
+    if (fileIdx === undefined) continue;
+    const symIdx = symNodes.length;
+    const name = String(r.name || '');
+    const low = name.toLowerCase();
+    symNodes.push({
+      id: Number(r.id),
+      fileIdx,
+      file: normFile,
+      name,
+      lowerName: low,
+      label: String(r.label || 'Function'),
+      qn: String(r.qualified_name || name),
+      startLine: Number(r.start_line || 0),
+      endLine: Number(r.end_line || 0)
+    });
+    nodeIdToSymIdx.set(Number(r.id), symIdx);
+    fileSymbols[fileIdx].push(symIdx);
+    if (low) defCountByLowerName.set(low, (defCountByLowerName.get(low) || 0) + 1);
+  }
+
+  // Heterogeneous node space: [0 .. F-1] = File nodes, [F .. F+S-1] = Symbol nodes
+  const totalNodes = totalFiles + symNodes.length;
+  const hetRows = Array.from({ length: totalNodes }, () => new Map());
+  const addHetEdge = (u, v, w) => {
+    if (u === v || !(w > 0)) return;
+    hetRows[u].set(v, (hetRows[u].get(v) || 0) + w);
+    hetRows[v].set(u, (hetRows[v].get(u) || 0) + w);
+  };
+
+  // 2. Query CBM cross-file symbol & co-change edges
   const edgeRows = h.db.prepare(
-    "SELECT s.file_path AS sf, t.file_path AS tf, e.type AS type, t.label AS tLabel, t.name AS tName FROM edges e JOIN nodes s ON s.id = e.source_id JOIN nodes t ON t.id = e.target_id WHERE e.project = ? AND s.project = ? AND t.project = ? AND s.file_path != '' AND t.file_path != '' AND s.file_path != t.file_path AND e.type IN ('IMPORTS', 'CALLS', 'USAGE', 'FILE_CHANGES_WITH', 'SIMILAR_TO', 'SEMANTICALLY_RELATED')"
+    "SELECT e.source_id AS sid, e.target_id AS tid, s.file_path AS sf, t.file_path AS tf, e.type AS type, t.label AS tLabel, t.name AS tName, e.properties AS props FROM edges e JOIN nodes s ON s.id = e.source_id JOIN nodes t ON t.id = e.target_id WHERE e.project = ? AND s.project = ? AND t.project = ? AND s.file_path != '' AND t.file_path != '' AND s.file_path != t.file_path AND e.type IN ('IMPORTS', 'CALLS', 'USAGE', 'FILE_CHANGES_WITH')"
   ).all(h.project, h.project, h.project);
 
-  const trustCtx = buildCallEdgeTrustContext(h.root, { handle: h });
+  // Compute source-file document frequencies (df) for Aider IDF(target) = ln(1 + F / (df + 1))
+  const symCallerFiles = new Map();
+  const fileCallerFiles = new Map();
   for (const r of edgeRows) {
-    const u = idx.get(String(r.sf || '').replace(/\\/g, '/'));
-    const v = idx.get(String(r.tf || '').replace(/\\/g, '/'));
-    if (u === undefined || v === undefined) continue;
-    const w = collectEdgeWeight(h.root, r, trustCtx);
-    if (w <= 0) continue;
-    recordEdge(rawOut, viaSources, u, v, w, r.type, true);
-    recordEdge(rawOut, viaSources, v, u, w * 0.5, r.type, false);
-    inDeg[v] += 1;
-    inDeg[u] += 0.5;
-  }
-  if (includeTests) {
-    for (const e of buildSourceTestEdges(files)) {
-      recordEdge(rawOut, viaSources, e.u, e.v, e.weight, e.type, true);
-      recordEdge(rawOut, viaSources, e.v, e.u, e.weight, e.type, true);
-      inDeg[e.v] += 0.5;
-      inDeg[e.u] += 0.5;
+    const sf = String(r.sf || '').replace(/\\/g, '/');
+    const tf = String(r.tf || '').replace(/\\/g, '/');
+    const uFile = idx.get(sf);
+    const vFile = idx.get(tf);
+    if (uFile === undefined || vFile === undefined) continue;
+    if (r.type === 'CALLS' || r.type === 'USAGE') {
+      const tid = Number(r.tid);
+      let s = symCallerFiles.get(tid);
+      if (!s) { s = new Set(); symCallerFiles.set(tid, s); }
+      s.add(uFile);
+    } else {
+      let s = fileCallerFiles.get(vFile);
+      if (!s) { s = new Set(); fileCallerFiles.set(vFile, s); }
+      s.add(uFile);
     }
   }
-  return { files, idx, out: buildNormalizedAdjacency(rawOut, inDeg), viaSources };
+
+  // Group multiplicity (tf) per directed node pair
+  const trustCtx = buildCallEdgeTrustContext(h.root, { handle: h });
+  const pairMultiplicity = new Map();
+
+  for (const r of edgeRows) {
+    const sf = String(r.sf || '').replace(/\\/g, '/');
+    const tf = String(r.tf || '').replace(/\\/g, '/');
+    const uFile = idx.get(sf);
+    const vFile = idx.get(tf);
+    if (uFile === undefined || vFile === undefined) continue;
+
+    if (r.type === 'CALLS' || r.type === 'USAGE') {
+      if (isPhantomHubTarget(h.root, { label: r.tLabel, file: tf, symbol: r.tName })) continue;
+      const isInferred = r.type === 'CALLS' && classifyCallEdge(sf, tf, r.tName, trustCtx) === 'inferred';
+      // Uniform Bayes disambiguation over homonyms when call resolution is inferred rather than proven
+      const homonymDiv = isInferred ? Math.max(2, defCountByLowerName.get(String(r.tName || '').toLowerCase()) || 2) : 1;
+      const uSym = nodeIdToSymIdx.get(Number(r.sid));
+      const vSym = nodeIdToSymIdx.get(Number(r.tid));
+      const uNode = uSym !== undefined ? totalFiles + uSym : uFile;
+      const vNode = vSym !== undefined ? totalFiles + vSym : vFile;
+      const df = symCallerFiles.get(Number(r.tid))?.size || 1;
+      const key = `${uNode}:${vNode}:${r.type}`;
+      const prev = pairMultiplicity.get(key);
+      if (!prev) {
+        pairMultiplicity.set(key, { uFile, vFile, uNode, vNode, type: r.type, df, count: 1, homonymDiv, coWeight: 1 });
+      } else {
+        prev.count++;
+      }
+    } else if (r.type === 'IMPORTS') {
+      const df = fileCallerFiles.get(vFile)?.size || 1;
+      const key = `${uFile}:${vFile}:IMPORTS`;
+      const prev = pairMultiplicity.get(key);
+      if (!prev) {
+        pairMultiplicity.set(key, { uFile, vFile, uNode: uFile, vNode: vFile, type: 'IMPORTS', df, count: 1, homonymDiv: 1, coWeight: 1 });
+      } else {
+        prev.count++;
+      }
+    } else if (r.type === 'FILE_CHANGES_WITH') {
+      const props = parseJsonPropsSafe(r.props);
+      // CBM FILE_CHANGES_WITH stores co-change coupling (jaccard / weight / count)
+      const coWeight = Number(props.jaccard || props.weight || props.coupling || 1);
+      if (!(coWeight > 0)) continue;
+      const df = fileCallerFiles.get(vFile)?.size || 1;
+      const key = `${uFile}:${vFile}:FILE_CHANGES_WITH`;
+      if (!pairMultiplicity.has(key)) {
+        pairMultiplicity.set(key, { uFile, vFile, uNode: uFile, vNode: vFile, type: 'FILE_CHANGES_WITH', df, count: 1, homonymDiv: 1, coWeight });
+      }
+    }
+  }
+
+  for (const item of pairMultiplicity.values()) {
+    // Aider RepoMap formula: IDF(target) * sqrt(tf)
+    const idf = Math.log(1 + totalFiles / (item.df + 1));
+    const w = (idf * Math.sqrt(item.count) * item.coWeight) / item.homonymDiv;
+    if (!(w > 0)) continue;
+    addHetEdge(item.uNode, item.vNode, w);
+    recordEdge(rawOut, viaSources, item.uFile, item.vFile, w, item.type, true);
+    recordEdge(rawOut, viaSources, item.vFile, item.uFile, w, item.type, false);
+  }
+
+  if (includeTests) {
+    for (const e of buildSourceTestEdges(files)) {
+      addHetEdge(e.u, e.v, e.weight);
+      recordEdge(rawOut, viaSources, e.u, e.v, e.weight, e.type, true);
+      recordEdge(rawOut, viaSources, e.v, e.u, e.weight, e.type, true);
+    }
+  }
+
+  const csr = buildCsrFromRowMaps(hetRows);
+  return {
+    files,
+    idx,
+    out: buildNormalizedAdjacency(rawOut),
+    viaSources,
+    symGraph: {
+      totalFiles,
+      symNodes,
+      fileSymbols,
+      csr
+    }
+  };
 }
 
 export function loadRankGraph(projectRoot, { handle, includeTests = false, timeoutMs } = {}) {
@@ -128,7 +267,6 @@ export function loadRankGraph(projectRoot, { handle, includeTests = false, timeo
   return graph;
 }
 
-// Follow dependencies of an actual file without reintroducing unrelated global candidates.
 export function listAnchorDependencies(graph, anchor) {
   const from = graph.idx.get(anchor);
   if (from === undefined) return null;
@@ -227,7 +365,7 @@ function pprStep(out, r, s, rowSums, alpha) {
   return { next, l1 };
 }
 
-export function personalizedPageRank(graph, seeds, { alpha = 0.15, iters = 40, tol = 1e-6 } = {}) {
+export function personalizedPageRank(graph, seeds, { alpha = STANDARD_PPR_ALPHA, iters = 40, tol = 1e-6 } = {}) {
   const n = graph?.files?.length || 0;
   if (n === 0) return new Float64Array(0);
   const { vec: s, hasMass } = buildSeedVector(graph, seeds);
@@ -243,8 +381,144 @@ export function personalizedPageRank(graph, seeds, { alpha = 0.15, iters = 40, t
   return r;
 }
 
-// Protect strong direct BM25 anchors in Top 1..directSlots while preserving PPR graph neighbors behind them.
-export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, directSlots } = {}) {
+function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { alpha = STANDARD_PPR_ALPHA, iters = 32, tol = 1e-6 } = {}) {
+  const { totalFiles, symNodes, fileSymbols, csr } = symGraph;
+  const s = new Float64Array(csr.n);
+  const stackSyms = new Set(signals?.stackSymbols || []);
+  const stackLineByFile = new Map();
+  for (const frame of signals?.stackFrames || []) {
+    if (frame.line > 0 && !stackLineByFile.has(frame.lowerFile)) {
+      stackLineByFile.set(frame.lowerFile, frame.line);
+    }
+  }
+
+  for (const [file, fileW] of fileSeedWeights.entries()) {
+    if (!(fileW > 0)) continue;
+    let fileIdx = -1;
+    // Fast lookup via first symbol or linear fallback not needed if passed via caller
+    const ftsChunks = functionsByFile?.get(file);
+    fileIdx = symGraph.fileIdxCache?.get(file) ?? -1;
+    if (fileIdx < 0) continue;
+
+    const symsInFile = fileSymbols[fileIdx] || [];
+    if (symsInFile.length === 0) {
+      s[fileIdx] += fileW;
+      continue;
+    }
+
+    // Match symbol nodes to query FTS5 chunks or stack frame lines/method names
+    const chunkScoreByKey = new Map();
+    if (ftsChunks && ftsChunks.length > 0) {
+      for (const ch of ftsChunks) {
+        chunkScoreByKey.set(`${ch.name}:${ch.startLine}`, ch.score);
+        if (!chunkScoreByKey.has(ch.name)) chunkScoreByKey.set(ch.name, ch.score);
+      }
+    }
+    const targetStackLine = stackLineByFile.get(file.toLowerCase()) || 0;
+    const matchedSyms = [];
+    let matchedSum = 0;
+    for (const symIdx of symsInFile) {
+      const node = symNodes[symIdx];
+      let w = chunkScoreByKey.get(`${node.name}:${node.startLine}`) || chunkScoreByKey.get(node.name) || 0;
+      if (targetStackLine > 0 && node.startLine <= targetStackLine && node.endLine >= targetStackLine) {
+        w += 1;
+      }
+      if (stackSyms.has(node.lowerName)) {
+        w += 1;
+      }
+      if (w > 0) {
+        matchedSyms.push({ symIdx, w });
+        matchedSum += w;
+      }
+    }
+
+    if (matchedSyms.length > 0 && matchedSum > 0) {
+      // Seed matched symbols directly + retain file import coupling via equal split
+      const symShare = fileW / 2;
+      s[fileIdx] += fileW - symShare;
+      for (const m of matchedSyms) {
+        s[totalFiles + m.symIdx] += symShare * (m.w / matchedSum);
+      }
+    } else {
+      // Uniform distribution across file and its symbols when file matched only via path/header
+      const unit = fileW / (1 + symsInFile.length);
+      s[fileIdx] += unit;
+      for (const symIdx of symsInFile) {
+        s[totalFiles + symIdx] += unit;
+      }
+    }
+  }
+
+  let totalSeed = 0;
+  for (let i = 0; i < csr.n; i++) totalSeed += s[i];
+  if (!(totalSeed > 0)) return { fileMaxScores: new Float64Array(totalFiles), pprSymbolsByFile: new Map() };
+  for (let i = 0; i < csr.n; i++) s[i] /= totalSeed;
+
+  const { rowPtr, colIdx, val, n } = csr;
+  let r = new Float64Array(s);
+  for (let iter = 0; iter < iters; iter++) {
+    const next = new Float64Array(n);
+    let dangling = 0;
+    for (let u = 0; u < n; u++) {
+      const ru = r[u];
+      if (ru === 0) continue;
+      const start = rowPtr[u];
+      const end = rowPtr[u + 1];
+      if (start === end) {
+        dangling += ru;
+        continue;
+      }
+      const scale = (1 - alpha) * ru;
+      for (let e = start; e < end; e++) {
+        next[colIdx[e]] += scale * val[e];
+      }
+    }
+    const teleport = alpha + (1 - alpha) * dangling;
+    let l1 = 0;
+    for (let i = 0; i < n; i++) {
+      next[i] += teleport * s[i];
+      l1 += Math.abs(next[i] - r[i]);
+    }
+    r = next;
+    if (l1 < tol) break;
+  }
+
+  // Max-Node Aggregation per file (eliminates giant utility file summation bias!)
+  const fileMaxScores = new Float64Array(totalFiles);
+  const pprSymbolsByFile = new Map();
+  for (let fi = 0; fi < totalFiles; fi++) {
+    let maxS = r[fi];
+    const syms = fileSymbols[fi];
+    if (syms.length > 0) {
+      const rankedSyms = [];
+      for (const symIdx of syms) {
+        const sv = r[totalFiles + symIdx];
+        if (sv > maxS) maxS = sv;
+        if (sv > 0) {
+          const node = symNodes[symIdx];
+          rankedSyms.push({
+            name: node.name,
+            label: node.label,
+            qn: node.qn,
+            startLine: node.startLine,
+            endLine: node.endLine,
+            ppr: sv
+          });
+        }
+      }
+      if (rankedSyms.length > 0) {
+        rankedSyms.sort((a, b) => b.ppr - a.ppr || a.startLine - b.startLine);
+        pprSymbolsByFile.set(symNodes[syms[0]].file, rankedSyms);
+      }
+    }
+    fileMaxScores[fi] = maxS;
+  }
+
+  return { fileMaxScores, pprSymbolsByFile };
+}
+
+// Legacy Two-Zone helper retained for direct caller & backward-compatible unit tests
+export function rankCandidatesTwoZone(graph, seeds, { alpha = STANDARD_PPR_ALPHA, k = 15, directSlots } = {}) {
   const scores = personalizedPageRank(graph, seeds, { alpha });
   const normSeeds = normalizeSeedLookup(seeds);
   const all = [];
@@ -255,7 +529,6 @@ export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, dire
       all.push({ file, score: scores[i], seedWeight: sw });
     }
   }
-  // Preserve positive-weight seeds outside the production graph (e.g., matched test files when includeTests=true).
   if (normSeeds instanceof Map) {
     for (const [file, sw] of normSeeds.entries()) {
       if (sw > 0 && !graph?.idx?.has(file)) {
@@ -269,9 +542,7 @@ export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, dire
   const directPool = all
     .filter((x) => x.seedWeight > 0)
     .sort((a, b) => b.seedWeight - a.seedWeight || b.score - a.score || a.file.localeCompare(b.file));
-  const topSeed = directPool[0]?.seedWeight || 0;
-  const protectedDirect = directPool
-    .filter((x, idx) => idx < maxDirect && (idx === 0 || x.seedWeight >= topSeed * 0.55));
+  const protectedDirect = directPool.slice(0, maxDirect);
   const protectedSet = new Set(protectedDirect.map((x) => x.file));
 
   const graphPool = all
@@ -294,49 +565,63 @@ export function rankCandidatesTwoZone(graph, seeds, { alpha = 0.65, k = 15, dire
   return { total: merged.length, topSlice: merged.slice(0, k) };
 }
 
-function buildFocusedPprSeeds(lexicalList, symbolList) {
+function buildUniformOrProportionalPprSeeds(lexList, symList, structList) {
   const map = new Map();
-  for (const item of lexicalList.slice(0, 20)) {
-    if (item.score > 0) map.set(item.file, (map.get(item.file) || 0) + item.score);
+  // Seed PPR proportional to unseen lexical BM25 scores
+  for (const item of lexList) {
+    if (item.seen) continue;
+    const w = Number(item.rawScore ?? item.score ?? 0);
+    if (w > 0) map.set(item.file, (map.get(item.file) || 0) + w);
   }
-  for (const item of symbolList.slice(0, 10)) {
-    if (item.score > 0) map.set(item.file, (map.get(item.file) || 0) + item.score * 0.65);
+  // If lexical channel was empty, seed from symbol channel
+  if (map.size === 0) {
+    for (const item of symList) {
+      if (item.seen) continue;
+      const w = Number(item.rawScore ?? item.score ?? 0);
+      if (w > 0) map.set(item.file, (map.get(item.file) || 0) + w);
+    }
+  }
+  // Aider RepoMap uniform personalization boost on explicitly mentioned / stack-frame files
+  if (structList.length > 0) {
+    let curMax = 0;
+    for (const v of map.values()) if (v > curMax) curMax = v;
+    const mentionMass = curMax > 0 ? curMax : 1;
+    for (const item of structList) {
+      map.set(item.file, (map.get(item.file) || 0) + mentionMass / item.rank);
+    }
+  }
+  // Fallback if all matched files were seen
+  if (map.size === 0) {
+    for (const item of lexList) {
+      const w = Number(item.score ?? 0);
+      if (w > 0) map.set(item.file, w);
+    }
   }
   return map;
 }
 
-function hasExplicitSignalMatch(topFiles, signals) {
-  if (!signals) return false;
-  const targets = [...(signals.explicitPaths || []), ...(signals.stackFiles || [])];
-  if (targets.length === 0) return false;
-  for (const f of topFiles) {
-    const low = f.toLowerCase();
-    for (const p of targets) {
-      if (low === p || low.endsWith(`/${p}`)) return true;
-    }
+function applyOptionalPureGraphCap(scored, k, maxPureGraph) {
+  if (maxPureGraph === undefined || maxPureGraph === null || !Number.isFinite(maxPureGraph)) {
+    return scored.slice(0, k);
   }
-  return false;
-}
-
-function selectRrfTopSlice(scored, k, pureGraphCap) {
   const out = [];
-  const deferredPureGraph = [];
-  let pureGraphUsed = 0;
+  const deferred = [];
+  let used = 0;
   for (const item of scored) {
     if (item.zone === 'graph') {
-      if (pureGraphUsed < pureGraphCap) {
+      if (used < maxPureGraph) {
         out.push(item);
-        pureGraphUsed++;
+        used++;
       } else {
-        deferredPureGraph.push(item);
+        deferred.push(item);
       }
     } else {
       out.push(item);
     }
     if (out.length >= k) break;
   }
-  if (out.length < k && deferredPureGraph.length > 0) {
-    for (const item of deferredPureGraph) {
+  if (out.length < k && deferred.length > 0) {
+    for (const item of deferred) {
       out.push(item);
       if (out.length >= k) break;
     }
@@ -344,20 +629,28 @@ function selectRrfTopSlice(scored, k, pureGraphCap) {
   return out.slice(0, k);
 }
 
-// 3-Way Reciprocal Rank Fusion (Lexical BM25 x Graph PPR x Exact Symbol/FTS) with confidence gating and pure-graph hub cap.
+/**
+ * Standard Unweighted Cormack et al. (SIGIR 2009) Reciprocal Rank Fusion:
+ *   RRF(d) = sum_{m in activeChannels(d)} 1 / (60 + rank_m(d))
+ * Combined with Symbol-Level Max-Aggregated IDF-PPR (alpha = 0.15) and
+ * SERBench Deterministic Set-Complement `excludeFiles` partitioning.
+ */
 export function rankCandidatesRrf(graph, {
   seeds = null,
   lexicalRanked = null,
   symbolRanked = null,
   signals = null,
   intent = 'explore',
-  alpha = 0.65,
+  alpha = STANDARD_PPR_ALPHA,
   k = 15,
-  rrfK = 30,
+  rrfK = CORMACK_RRF_K,
   excludeFiles = null,
   maxPureGraph = undefined
 } = {}) {
   const seedMeta = seeds ? getSeedMeta(seeds) : null;
+  const effectiveSignals = signals || seedMeta?.signals || null;
+  const functionsByFile = seedMeta?.functionsByFile || null;
+
   const lexList = Array.isArray(lexicalRanked)
     ? lexicalRanked
     : (seedMeta?.ranked || (seeds instanceof Map
@@ -367,26 +660,53 @@ export function rankCandidatesRrf(graph, {
           .map(([file, score]) => ({ file, score, rawScore: seedMeta?.rawByFile?.get(file) ?? score }))
       : []));
   const symList = Array.isArray(symbolRanked) ? symbolRanked : [];
-  if (lexList.length === 0 && symList.length === 0) return { total: 0, topSlice: [] };
 
-  const lexicalRank = new Map();
-  const lexicalRaw = new Map();
-  for (let i = 0; i < lexList.length; i++) {
-    lexicalRank.set(lexList[i].file, i + 1);
-    lexicalRaw.set(lexList[i].file, lexList[i].rawScore ?? lexList[i].score ?? 0);
+  const candidatePoolFiles = graph?.files?.length
+    ? graph.files
+    : [...new Set([...lexList.map((x) => x.file), ...symList.map((x) => x.file)])];
+  const structList = effectiveSignals
+    ? rankStructuredPathChannel(candidatePoolFiles, effectiveSignals, { intent })
+    : [];
+
+  if (lexList.length === 0 && symList.length === 0 && structList.length === 0) {
+    return { total: 0, topSlice: [], pprSymbolsByFile: new Map() };
   }
-  const symbolRank = new Map();
-  const symbolRaw = new Map();
-  for (let i = 0; i < symList.length; i++) {
-    symbolRank.set(symList[i].file, i + 1);
-    symbolRaw.set(symList[i].file, symList[i].rawScore ?? symList[i].score ?? 0);
-  }
+
+  const excludeSet = excludeFiles
+    ? new Set([...excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
+    : null;
+
+  // Rank each channel among unseen items first, followed by seen items
+  const buildChannelRankMap = (list) => {
+    const map = new Map();
+    const ordered = excludeSet
+      ? [...list.filter((x) => !excludeSet.has(x.file)), ...list.filter((x) => excludeSet.has(x.file))]
+      : list;
+    for (let i = 0; i < ordered.length; i++) {
+      if (!map.has(ordered[i].file)) map.set(ordered[i].file, i + 1);
+    }
+    return map;
+  };
+
+  const lexicalRank = buildChannelRankMap(lexList);
+  const symbolRank = buildChannelRankMap(symList);
+  const structuredRank = buildChannelRankMap(structList);
 
   const graphRank = new Map();
   const pprScores = new Map();
+  let pprSymbolsByFile = new Map();
+
   if (graph && graph.files?.length > 0) {
-    const pprSeeds = buildFocusedPprSeeds(lexList, symList);
-    const vec = personalizedPageRank(graph, pprSeeds, { alpha });
+    const pprSeeds = buildUniformOrProportionalPprSeeds(lexList, symList, structList);
+    let vec;
+    if (graph.symGraph) {
+      if (!graph.symGraph.fileIdxCache) graph.symGraph.fileIdxCache = graph.idx;
+      const symRes = runCsrSymbolPpr(graph.symGraph, pprSeeds, functionsByFile, effectiveSignals, { alpha });
+      vec = symRes.fileMaxScores;
+      pprSymbolsByFile = symRes.pprSymbolsByFile;
+    } else {
+      vec = personalizedPageRank(graph, pprSeeds, { alpha });
+    }
     const gList = [];
     for (let i = 0; i < graph.files.length; i++) {
       if (vec[i] > 0) {
@@ -395,73 +715,88 @@ export function rankCandidatesRrf(graph, {
       }
     }
     gList.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-    for (let i = 0; i < gList.length; i++) graphRank.set(gList[i].file, i + 1);
+    const orderedGraph = excludeSet
+      ? [...gList.filter((x) => !excludeSet.has(x.file)), ...gList.filter((x) => excludeSet.has(x.file))]
+      : gList;
+    for (let i = 0; i < orderedGraph.length; i++) {
+      graphRank.set(orderedGraph[i].file, i + 1);
+    }
   }
 
-  const top1Raw = lexList[0]?.rawScore ?? lexList[0]?.score ?? 0;
-  const top4Raw = lexList[3]?.rawScore ?? lexList[3]?.score ?? 0;
-  const topSymRaw = symList[0]?.rawScore ?? symList[0]?.score ?? 0;
-  const explicitHit = hasExplicitSignalMatch(lexList.slice(0, 2).map((x) => x.file), signals || seedMeta?.signals);
-  const highConfidenceLexical = (intent !== 'impact' && intent !== 'test')
-    && (explicitHit || (lexList.length >= 4 && top4Raw > 0 && top1Raw >= top4Raw * 1.85));
+  const allFiles = new Set([
+    ...lexicalRank.keys(),
+    ...symbolRank.keys(),
+    ...graphRank.keys(),
+    ...structuredRank.keys()
+  ]);
 
-  const hasSym = symbolRank.size > 0;
-  const hasGraph = graphRank.size > 0;
-  let wLex = 0.50;
-  let wGraph = 0.36;
-  let wSym = 0.14;
-  if (!hasGraph && !hasSym) {
-    wLex = 1.0; wGraph = 0; wSym = 0;
-  } else if (!hasGraph) {
-    wLex = 0.72; wGraph = 0; wSym = 0.28;
-  } else if (!hasSym) {
-    wLex = highConfidenceLexical ? 0.66 : 0.54;
-    wGraph = highConfidenceLexical ? 0.34 : 0.46;
-    wSym = 0;
-  } else if (highConfidenceLexical) {
-    wLex = 0.58; wGraph = 0.28; wSym = 0.14;
-  } else {
-    wLex = 0.44; wGraph = 0.42; wSym = 0.14;
-  }
+  const unseenScored = [];
+  const seenScored = [];
 
-  const excludeSet = excludeFiles
-    ? new Set([...excludeFiles].map((f) => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '')))
-    : null;
-  const allFiles = new Set([...lexicalRank.keys(), ...graphRank.keys(), ...symbolRank.keys()]);
-  const pureGraphPenaltyDelta = highConfidenceLexical ? 2 : 1;
-  const lexFloor = top1Raw > 0 ? top1Raw * 0.25 : 0;
-  const symFloor = topSymRaw > 0 ? topSymRaw * 0.25 : 0;
-  const scored = [];
   for (const file of allFiles) {
-    const rLex = lexicalRank.get(file);
-    const rGraph = graphRank.get(file);
-    const rSym = symbolRank.get(file);
-    const isPureGraph = !rLex && !rSym && Boolean(rGraph);
+    const rLex = lexicalRank.get(file) || null;
+    const rSym = symbolRank.get(file) || null;
+    const rGraph = graphRank.get(file) || null;
+    const rStruct = structuredRank.get(file) || null;
+    const isPureGraph = !rLex && !rSym && !rStruct && Boolean(rGraph);
+
+    // Unweighted Cormack RRF(k = 60): zero magic weights
     let score = 0;
-    if (rLex) {
-      const lRaw = lexicalRaw.get(file) || 0;
-      const lexStrength = lexFloor > 0 ? Math.min(1, lRaw / lexFloor) : 1;
-      score += (wLex * lexStrength) / (rrfK + rLex);
-    }
-    if (rGraph) score += wGraph / (rrfK + (isPureGraph ? rGraph + pureGraphPenaltyDelta : rGraph));
-    if (rSym) {
-      const sRaw = symbolRaw.get(file) || 0;
-      const symStrength = symFloor > 0 ? Math.min(1, sRaw / symFloor) : 1;
-      score += (wSym * symStrength) / (rrfK + rSym);
-    }
-    if (excludeSet && excludeSet.has(file)) score *= 0.15;
-    if (score <= 0) continue;
-    scored.push({
+    if (rLex) score += 1 / (rrfK + rLex);
+    if (rSym) score += 1 / (rrfK + rSym);
+    if (rGraph) score += 1 / (rrfK + rGraph);
+    if (rStruct) score += 1 / (rrfK + rStruct);
+    if (!(score > 0)) continue;
+
+    const isSeen = Boolean(excludeSet && excludeSet.has(file));
+    const bestDirectRank = Math.min(rLex ?? Infinity, rSym ?? Infinity, rStruct ?? Infinity);
+    const entry = {
       file,
       score,
+      bestDirectRank,
       zone: isPureGraph ? 'graph' : 'direct',
-      ppr: pprScores.get(file) || 0
-    });
+      seen: isSeen,
+      ppr: pprScores.get(file) || 0,
+      channels: {
+        ftsRank: rLex,
+        symbolRank: rSym,
+        graphRank: rGraph,
+        structuredRank: rStruct,
+        ppr: Number((pprScores.get(file) || 0).toFixed(6))
+      }
+    };
+    if (isSeen) seenScored.push(entry);
+    else unseenScored.push(entry);
   }
-  scored.sort((a, b) => b.score - a.score || b.ppr - a.ppr || a.file.localeCompare(b.file));
-  const pureGraphCap = maxPureGraph ?? Math.min(3, Math.max(2, Math.floor(k * 0.35)));
-  const topSlice = selectRrfTopSlice(scored, k, pureGraphCap).map(({ file, score, zone }) => ({ file, score, zone }));
-  return { total: scored.length, topSlice, highConfidenceLexical };
+
+  const cmp = (a, b) => (
+    (Math.abs(b.score - a.score) > 1e-12 ? b.score - a.score : 0)
+    || a.bestDirectRank - b.bestDirectRank
+    || b.ppr - a.ppr
+    || a.file.localeCompare(b.file)
+  );
+  unseenScored.sort(cmp);
+  seenScored.sort(cmp);
+
+  // SERBench Set-Complement: unseen candidates strictly precede seen candidates;
+  // adjust seen display scores only if they backfill after unseen so score monotonicity holds.
+  if (unseenScored.length > 0 && seenScored.length > 0) {
+    const minUnseenScore = unseenScored[unseenScored.length - 1].score;
+    const maxSeenScore = seenScored[0].score || 1;
+    const scale = maxSeenScore >= minUnseenScore ? (minUnseenScore / (maxSeenScore * 2)) : 1;
+    for (const item of seenScored) item.score *= scale;
+  }
+
+  const combined = [...unseenScored, ...seenScored];
+  const topSlice = applyOptionalPureGraphCap(combined, k, maxPureGraph).map(
+    ({ file, score, zone, seen, channels }) => ({ file, score, zone, seen, channels })
+  );
+
+  return {
+    total: combined.length,
+    topSlice,
+    pprSymbolsByFile
+  };
 }
 
 function normalizeSeedLookup(seeds) {
@@ -496,8 +831,8 @@ function collectExplainCandidates(graph, seeds, targetIdx) {
     for (const [u, info] of srcMap) {
       const from = graph.files[u];
       const sw = getSeedWeight(normSeeds, from, u);
-      const score = (sw > 0 ? sw * 100 : 0) + (out[u]?.get(targetIdx) || 0);
-      list.push({ from, type: info.type, score });
+      const score = sw + (out[u]?.get(targetIdx) || 0);
+      list.push({ from, type: info.type, score, hasSeed: sw > 0 });
     }
     return list;
   }
@@ -506,7 +841,7 @@ function collectExplainCandidates(graph, seeds, targetIdx) {
     if (u === targetIdx || transW <= 0) continue;
     const from = graph.files[u];
     const sw = getSeedWeight(normSeeds, from, u);
-    list.push({ from, type: 'EDGE', score: (sw > 0 ? sw * 100 : 0) + transW });
+    list.push({ from, type: 'EDGE', score: sw + transW, hasSeed: sw > 0 });
   }
   return list;
 }
@@ -514,19 +849,18 @@ function collectExplainCandidates(graph, seeds, targetIdx) {
 export function explainRank(graph, seeds, file) {
   const norm = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '');
   const seedTerms = getSeedMatchedTerms(seeds, norm);
+  const normSeeds = normalizeSeedLookup(seeds);
   const targetIdx = graph?.idx?.get(norm);
-  if (targetIdx === undefined) return { seedTerms, via: [] };
+  const seedWeight = getSeedWeight(normSeeds, norm, targetIdx ?? -1);
+  const isSeed = Boolean(seedWeight > 0 || seedTerms.length > 0);
+  if (targetIdx === undefined) return { isSeed, seedTerms, via: [] };
   const candidates = collectExplainCandidates(graph, seeds, targetIdx);
-  candidates.sort((a, b) => b.score - a.score || a.from.localeCompare(b.from));
+  candidates.sort((a, b) => Number(b.hasSeed) - Number(a.hasSeed) || b.score - a.score || a.from.localeCompare(b.from));
   return {
+    isSeed,
     seedTerms,
     via: candidates.slice(0, 3).map(({ from, type }) => ({ from, type }))
   };
-}
-
-function parseRankProps(raw) {
-  if (!raw || raw === '{}') return {};
-  try { return JSON.parse(raw); } catch { return {}; }
 }
 
 export function queryCbmFileExports(projectRoot, relFile, { handle } = {}) {
@@ -537,7 +871,7 @@ export function queryCbmFileExports(projectRoot, relFile, { handle } = {}) {
     "SELECT name, label, start_line, end_line, properties FROM nodes WHERE project = ? AND file_path = ? AND label IN ('Function', 'Method', 'Class') ORDER BY start_line ASC, id ASC"
   ).all(h.project, norm);
   const rawSyms = rows.map((r) => {
-    const p = parseRankProps(r.properties);
+    const p = parseJsonPropsSafe(r.properties);
     return {
       name: r.name, label: r.label,
       startLine: Number(r.start_line || 0), endLine: Number(r.end_line || 0),
@@ -547,4 +881,160 @@ export function queryCbmFileExports(projectRoot, relFile, { handle } = {}) {
   return applyExportTruthToSymbols(rawSyms, readExportTruth(h.root, norm))
     .filter((s) => s.isExported && !s.nested)
     .map(({ name, label, signature, startLine, endLine }) => ({ name, label, signature, startLine, endLine }));
+}
+
+/**
+ * Ranks AST symbols inside a file for a query using unweighted Cormack RRF(k=60)
+ * across: (1) SQLite FTS5 chunk BM25 rank, (2) Symbol-level IDF-PPR rank, and (3) Exported symbol fallback.
+ */
+export function rankFileSymbols(projectRoot, relFile, query, {
+  handle = undefined,
+  functionsByFile = null,
+  pprSymbolsByFile = null,
+  limit = 3
+} = {}) {
+  const norm = String(relFile || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!norm) return [];
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
+
+  let ftsSyms = functionsByFile?.get(norm) || null;
+  if (!ftsSyms && projectRoot && query) {
+    const terms = tokenizeRankQuery(query);
+    if (terms.length > 0) {
+      const fts = querySqliteFtsChunks(projectRoot, terms, [norm], tokenizeDualText, { handle: h });
+      ftsSyms = fts.functionsByFile.get(norm) || [];
+    }
+  }
+  const pprSyms = pprSymbolsByFile?.get(norm) || [];
+  const exportedSyms = h ? queryCbmFileExports(projectRoot, norm, { handle: h }) : [];
+
+  // Query token overlap rank on symbol name / qualified name
+  const queryWordSet = new Set(tokenizeDualText(query || '', { includeCjkGrams: false }));
+  const byKey = new Map();
+  const upsert = (s) => {
+    const key = `${s.name}:${s.startLine}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        name: s.name,
+        label: s.label || 'Function',
+        qn: s.qn || s.name,
+        startLine: Number(s.startLine || 0),
+        endLine: Number(s.endLine || 0),
+        rrf: 0,
+        isExported: Boolean(s.isExported)
+      });
+    } else if (s.isExported) {
+      byKey.get(key).isExported = true;
+    }
+    return byKey.get(key);
+  };
+
+  if (Array.isArray(ftsSyms)) {
+    for (let i = 0; i < ftsSyms.length; i++) {
+      upsert(ftsSyms[i]).rrf += 1 / (CORMACK_RRF_K + i + 1);
+    }
+  }
+  for (let i = 0; i < pprSyms.length; i++) {
+    upsert(pprSyms[i]).rrf += 1 / (CORMACK_RRF_K + i + 1);
+  }
+  for (let i = 0; i < exportedSyms.length; i++) {
+    const rec = upsert({ ...exportedSyms[i], isExported: true });
+    // Exported symbols act as tie-breaker / zero-overlap structural summary
+    if (rec.rrf === 0) rec.rrf += 1 / (CORMACK_RRF_K + 100 + i + 1);
+  }
+
+  // Name-token match rank channel
+  const nameMatches = [];
+  for (const rec of byKey.values()) {
+    const symToks = tokenizeDualText(`${rec.qn} ${rec.name}`, { includeCjkGrams: false });
+    let hits = 0;
+    for (const t of symToks) if (queryWordSet.has(t)) hits++;
+    if (hits > 0) nameMatches.push({ rec, hits });
+  }
+  nameMatches.sort((a, b) => b.hits - a.hits || a.rec.startLine - b.rec.startLine);
+  for (let i = 0; i < nameMatches.length; i++) {
+    nameMatches[i].rec.rrf += 1 / (CORMACK_RRF_K + i + 1);
+  }
+
+  return [...byKey.values()]
+    .sort((a, b) => b.rrf - a.rrf || Number(b.isExported) - Number(a.isExported) || a.startLine - b.startLine)
+    .slice(0, limit)
+    .map(({ name, label, qn, startLine, endLine, rrf }) => ({
+      name,
+      label,
+      qn,
+      startLine,
+      endLine,
+      score: Number(rrf.toFixed(6))
+    }));
+}
+
+/**
+ * Ranks repository-level functions across top candidate files (`path:Class.method` / `path:func`)
+ * for LocAgent / SWE-bench function-level localization (`Func@5`, `Func@10`) via unweighted RRF(k=60).
+ */
+export function rankRepositoryFunctions(projectRoot, query, topFiles, { handle = undefined, limit = 15 } = {}) {
+  if (!Array.isArray(topFiles) || topFiles.length === 0) return [];
+  const h = handle === undefined ? openCbmGraphHandle(projectRoot) : handle;
+  const graph = h ? loadRankGraph(projectRoot, { handle: h }) : null;
+  const seeds = scoreSeeds(projectRoot, query, { handle: h, files: topFiles });
+  const seedMeta = getSeedMeta(seeds);
+  const rrfRes = graph
+    ? rankCandidatesRrf(graph, { seeds, k: topFiles.length })
+    : { pprSymbolsByFile: new Map() };
+
+  // Load class spans per file to format Python/TS `Class.method` identifiers accurately
+  const classesByFile = new Map();
+  if (h) {
+    const stmt = h.db.prepare(
+      "SELECT name, start_line, end_line FROM nodes WHERE project = ? AND file_path = ? AND label = 'Class' ORDER BY start_line ASC"
+    );
+    for (const f of topFiles) {
+      try {
+        classesByFile.set(f, stmt.all(h.project, f).map((r) => ({
+          name: r.name,
+          startLine: Number(r.start_line || 0),
+          endLine: Number(r.end_line || 0)
+        })));
+      } catch {
+        classesByFile.set(f, []);
+      }
+    }
+  }
+
+  const formatFuncId = (file, sym) => {
+    const classes = classesByFile.get(file) || [];
+    const enclosing = classes.find((c) => c.startLine <= sym.startLine && c.endLine >= sym.endLine && c.name !== sym.name);
+    if (sym.name === '__init__' && enclosing) return `${file}:${enclosing.name}`;
+    if ((sym.label === 'Method' || enclosing) && enclosing) return `${file}:${enclosing.name}.${sym.name}`;
+    const qParts = String(sym.qn || '').split('.');
+    if (sym.label === 'Method' && qParts.length >= 2) {
+      return `${file}:${qParts[qParts.length - 2]}.${sym.name}`;
+    }
+    return `${file}:${sym.name}`;
+  };
+
+  const candidates = new Map();
+  for (let fi = 0; fi < topFiles.length; fi++) {
+    const file = topFiles[fi];
+    const fileRrf = 1 / (CORMACK_RRF_K + fi + 1);
+    const syms = rankFileSymbols(projectRoot, file, query, {
+      handle: h,
+      functionsByFile: seedMeta?.functionsByFile || null,
+      pprSymbolsByFile: rrfRes.pprSymbolsByFile,
+      limit: 8
+    }).filter((s) => s.label !== 'Class');
+
+    for (let si = 0; si < syms.length; si++) {
+      const id = formatFuncId(file, syms[si]);
+      const combinedRrf = fileRrf + syms[si].score;
+      const prev = candidates.get(id) || 0;
+      if (combinedRrf > prev) candidates.set(id, combinedRrf);
+    }
+  }
+
+  return [...candidates.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([id]) => id);
 }

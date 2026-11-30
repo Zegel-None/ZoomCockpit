@@ -1,4 +1,4 @@
-// 轻量多语言源码图谱内核（import 正则边 + source↔test 双向边 + 稀疏符号引用边，CBM 超时/缺失自动接管，<= 260 行）
+// Lightweight multi-language RepoMap fallback graph (Aider Apache-2.0 IDF * sqrt(tf) edge weights, zero external deps)
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { readCachedBodyDoc } from './body-bm25.mjs';
@@ -35,36 +35,35 @@ export function canonicalTestSourceKeys(relPath) {
   const stem = normalizeStem(rawStem);
   if (!stem || stem.length < 3 || GENERIC_STEMS.has(stem)) return [];
 
-  const keys = [{ key: `stem:${stem}`, weight: 1.8 }];
+  const keys = [{ key: `stem:${stem}` }];
   const dirParts = (slash >= 0 ? norm.slice(0, slash) : '')
     .split('/')
     .filter((seg) => seg && !/^(?:src|lib|pkg|app|tests?|__tests__|specs?|unit|integration)$/i.test(seg));
   if (dirParts.length > 0) {
     const parent = dirParts[dirParts.length - 1].toLowerCase().replace(/[^a-z0-9]+/g, '_');
     if (parent && parent.length >= 2 && parent !== stem) {
-      keys.push({ key: `dir:${parent}/${stem}`, weight: 2.4 });
+      keys.push({ key: `dir:${parent}/${stem}` });
     }
   }
   return keys;
 }
 
 export function buildSourceTestEdges(files) {
+  const totalFiles = files.length;
   const sourcesByKey = new Map();
   const testsByKey = new Map();
-  const keyWeights = new Map();
 
-  for (let i = 0; i < files.length; i++) {
+  for (let i = 0; i < totalFiles; i++) {
     const file = files[i];
     const isTest = isLiteTestFile(file);
     const targetMap = isTest ? testsByKey : sourcesByKey;
-    for (const { key, weight } of canonicalTestSourceKeys(file)) {
+    for (const { key } of canonicalTestSourceKeys(file)) {
       let arr = targetMap.get(key);
       if (!arr) {
         arr = [];
         targetMap.set(key, arr);
       }
       arr.push(i);
-      if (!keyWeights.has(key) || weight > keyWeights.get(key)) keyWeights.set(key, weight);
     }
   }
 
@@ -72,8 +71,11 @@ export function buildSourceTestEdges(files) {
   const seenPair = new Set();
   for (const [key, tests] of testsByKey) {
     const sources = sourcesByKey.get(key);
-    if (!sources || sources.length === 0 || sources.length > 16 || tests.length > 16) continue;
-    const weight = keyWeights.get(key) || 2.0;
+    if (!sources || sources.length === 0) continue;
+    // Parameter-free IDF of the stem/directory pairing: ln(1 + N / (df + 1))
+    const df = sources.length + tests.length;
+    const weight = Math.log(1 + totalFiles / (df + 1));
+    if (!(weight > 0)) continue;
     for (const u of sources) {
       for (const v of tests) {
         if (u === v) continue;
@@ -199,38 +201,53 @@ function recordLiteEdge(rawOut, viaSources, u, v, w, type, forward) {
   }
   const prev = targetSources.get(u);
   if (!prev || w > prev.weight) {
-    targetSources.set(u, { fromIdx: u, type, weight: w, forward: forward ? { type, weight: w } : prev?.forward });
+    targetSources.set(u, {
+      fromIdx: u,
+      type,
+      weight: w,
+      forward: forward ? { type, weight: w } : prev?.forward,
+      reverse: !forward ? { type, weight: w } : prev?.reverse
+    });
   }
 }
 
 export function buildLightweightRankGraph(projectRoot, files, { includeTests = false, maxSymbolRefFiles = 3000 } = {}) {
   const normFiles = files.map((f) => String(f).replace(/\\/g, '/'));
-  const cacheKey = `${projectRoot}|${includeTests ? 't' : 'p'}|${normFiles.length}|${normFiles[0] || ''}|${normFiles[normFiles.length - 1] || ''}`;
+  const totalFiles = normFiles.length;
+  const cacheKey = `${projectRoot}|${includeTests ? 't' : 'p'}|${totalFiles}|${normFiles[0] || ''}|${normFiles[totalFiles - 1] || ''}`;
   const cached = LITE_GRAPH_CACHE.get(cacheKey);
   if (cached) return cached;
 
   const idx = new Map(normFiles.map((f, i) => [f, i]));
   const rawOut = normFiles.map(() => new Map());
-  const inDeg = new Float64Array(normFiles.length);
   const viaSources = new Map();
-  if (normFiles.length === 0) return { files: normFiles, idx, out: rawOut, viaSources, engine: 'repomap_lite' };
+  if (totalFiles === 0) return { files: normFiles, idx, out: rawOut, viaSources, engine: 'repomap_lite' };
 
   const lookup = buildPathLookup(normFiles);
-  const addBidirectional = (u, v, w, type) => {
-    if (u === v) return;
-    recordLiteEdge(rawOut, viaSources, u, v, w, type, true);
-    recordLiteEdge(rawOut, viaSources, v, u, w * 0.55, type, false);
-    inDeg[v] += 1;
-    inDeg[u] += 0.55;
-  };
+  const rawImports = [];
+  const importInDegree = new Int32Array(totalFiles);
 
-  for (let u = 0; u < normFiles.length; u++) {
+  for (let u = 0; u < totalFiles; u++) {
     const raw = readBoundedHead(join(projectRoot, normFiles[u]));
     if (!raw) continue;
+    const seenTarget = new Map();
     for (const spec of extractImportSpecs(raw)) {
       for (const v of resolveImportTargets(normFiles[u], spec, lookup)) {
-        addBidirectional(u, v, 1.5, 'IMPORTS');
+        if (v !== u) seenTarget.set(v, (seenTarget.get(v) || 0) + 1);
       }
+    }
+    for (const [v, tf] of seenTarget.entries()) {
+      rawImports.push({ u, v, tf });
+      importInDegree[v]++;
+    }
+  }
+
+  // Aider repomap.py edge weighting: IDF(target) * sqrt(tf)
+  for (const { u, v, tf } of rawImports) {
+    const w = Math.log(1 + totalFiles / (importInDegree[v] + 1)) * Math.sqrt(tf);
+    if (w > 0) {
+      recordLiteEdge(rawOut, viaSources, u, v, w, 'IMPORTS', true);
+      recordLiteEdge(rawOut, viaSources, v, u, w, 'IMPORTS', false);
     }
   }
 
@@ -238,17 +255,16 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
     for (const e of buildSourceTestEdges(normFiles)) {
       recordLiteEdge(rawOut, viaSources, e.u, e.v, e.weight, e.type, true);
       recordLiteEdge(rawOut, viaSources, e.v, e.u, e.weight, e.type, true);
-      inDeg[e.v] += 0.5;
-      inDeg[e.u] += 0.5;
     }
   }
 
-  if (normFiles.length <= maxSymbolRefFiles) {
+  if (totalFiles <= maxSymbolRefFiles) {
     const symOwners = new Map();
+    const symCallerCount = new Map();
     const docs = normFiles.map((f) => readCachedBodyDoc(join(projectRoot, f)));
     for (let i = 0; i < docs.length; i++) {
       for (const sym of docs[i].symbolTf.keys()) {
-        if (sym.length < 6) continue;
+        if (sym.length < 4) continue;
         let owners = symOwners.get(sym);
         if (!owners) {
           owners = [];
@@ -258,19 +274,25 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
       }
     }
     for (let u = 0; u < docs.length; u++) {
-      let added = 0;
-      const seenTargets = new Set();
       for (const tok of docs[u].bodyTf.keys()) {
-        if (tok.length < 6) continue;
-        const owners = symOwners.get(tok);
-        if (!owners || owners.length === 0 || owners.length > 6) continue;
-        for (const v of owners) {
-          if (v === u || seenTargets.has(v)) continue;
-          seenTargets.add(v);
-          addBidirectional(u, v, 1.0, 'SYMBOL_REF');
-          if (++added >= 40) break;
+        if (symOwners.has(tok)) {
+          symCallerCount.set(tok, (symCallerCount.get(tok) || 0) + 1);
         }
-        if (added >= 40) break;
+      }
+    }
+    for (let u = 0; u < docs.length; u++) {
+      for (const [tok, tf] of docs[u].bodyTf.entries()) {
+        const owners = symOwners.get(tok);
+        if (!owners || owners.length === 0) continue;
+        const df = symCallerCount.get(tok) || 1;
+        // Aider repomap.py weight * uniform homonym disambiguation (1 / |defs|)
+        const w = (Math.log(1 + totalFiles / (df + 1)) * Math.sqrt(tf)) / owners.length;
+        if (!(w > 0)) continue;
+        for (const v of owners) {
+          if (v === u) continue;
+          recordLiteEdge(rawOut, viaSources, u, v, w, 'SYMBOL_REF', true);
+          recordLiteEdge(rawOut, viaSources, v, u, w, 'SYMBOL_REF', false);
+        }
       }
     }
   }
@@ -279,11 +301,9 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
     const outRow = new Map();
     let total = 0;
     for (const [v, sum] of row) {
-      const damp = inDeg[v] > 1 ? (inDeg[v] ** 0.35) : 1;
-      const w = Math.log1p(sum) / damp;
-      if (w > 0) {
-        outRow.set(v, w);
-        total += w;
+      if (sum > 0) {
+        outRow.set(v, sum);
+        total += sum;
       }
     }
     if (total > 0) {

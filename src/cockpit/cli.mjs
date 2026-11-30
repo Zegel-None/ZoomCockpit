@@ -15,7 +15,7 @@ export const STANDALONE_HELP = [
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
   '  brief [--focus <文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口或任务焦点地图',
-  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--exclude-seen <文件,...>] [--include-tests] [--json|--compact [--anchor <file>]]  按任务语义定位相关源码',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank [--rerank-top <n>]]',
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
