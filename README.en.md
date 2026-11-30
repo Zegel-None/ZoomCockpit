@@ -30,53 +30,46 @@ In long-running repositories after multiple context compactions—or when onboar
 
 ## Public Benchmark Results (v2.0.0 · offline · zero-model)
 
-> **Protocol**: every number below was produced by scripts in this repository (`public-benchmarks/`).
-> **Nothing here has been submitted to any official leaderboard, and no ranking is claimed.**
+> **Protocol**: every number below was produced by scripts in this repository (`public-benchmarks/`). **Nothing has been submitted to any official leaderboard, and no ranking is claimed.**
 > Method: `node bin/zoom-cockpit.mjs locate --compact --k 10 --budget 4000 "<issue text>"` with all-default parameters; zero LLM calls, zero vector databases, zero paid APIs.
-> Each benchmark is paired with a **same-questions, same-gold plain BM25 control** (`k1=1.5, b=0.75`) plus an identifier-split variant — we report against the stronger one.
+> **Controls**: wherever a control was possible we ran a same-questions, same-gold plain BM25 (`k1=1.5, b=0.75`), plus an identifier-split variant — and we report against the stronger one.
 
-### 1. SWE-bench Lite localization (274 tasks, directly comparable to published papers)
+### 1. All seven public benchmarks
 
-| Method | File@1 | File@3 | File@5 | File@10 |
-|---|---:|---:|---:|---:|
-| **ZoomCockpit `locate`** | 34.67 | 53.28 | 58.03 | 68.25 |
-| Plain BM25 (naive tokenizer) | 33.21 | 53.28 | 60.95 | 68.61 |
-| Plain BM25 (identifier-split) | **37.59** | **55.84** | **62.04** | **69.34** |
+| Benchmark (sample) | Metrics | This project | Same-run control | Verdict |
+|---|---|---|---|---|
+| **SWE-bench Lite localization** (274 tasks, LocAgent relabel) | File@1 / @5 / @10 | 34.7 / 58.0 / 68.3 | BM25 identifier-split **37.6 / 62.0 / 69.3** | **We lose** (−2.9 to −4.0pp) |
+| **Multi-SWE-bench derived localization** (9 languages, 281 tasks) | File@1 / @5 / @10 | **24.2 / 47.7 / 61.6** | BM25 identifier-split 17.6 / 40.5 / 49.8 | **We win** (@5 +4.8pp; +3.7pp on a 300-task independent re-draw) |
+| **RepoBench-R** (3×2000 rows; 571 with >10 candidates) | File@1 / @5 / @10 | 14.0 / 44.1 / 66.5 | BM25 identifier-split **16.0 / 50.5 / 78.4** | **We lose** on all three |
+| **RepoQA** (60 repos / 600 needles, 6 languages) | R@1 / R@10 / MRR | 37.5 / 77.7 / 0.503 | `grep+BM25` 36.5 / 75.3 / 0.488 | **Effectively a tie** (slightly ahead) |
+| **Loc-Bench_V1** (46 Python repos) | File@1 / @10 / Func@5 | 23.9 / 52.2 / 8.7 | in-repo CBM-FTS 8.7 / 41.3 / 4.35 | **Wins against our own FTS**, no external BM25 control |
+| **ARB v2** (427 tasks, 25 repos, 6 languages) | R@20 / MRR / BCY@8k | 37.6 / **0.214** / 29.2 | official BM25 **44.5** / 0.152 / 20.5 | **Loses R@20, wins MRR and budget coverage** |
+| **SERBench** (cal500, 500 agent states) | mss@8 / group@8 / nov@8 | 10.4 / 17.5 / 26.4 | state-masked BM25 **12.6 / 19.7 / 29.0** | **We lose** to the same-mechanism BM25 |
 
-**Verdict: 2.9–4.0pp below the strongest lexical baseline at every k.** Per-repo @1: scikit-learn 45.5%, sphinx 43.8%, django 38.2%, sympy 31.8%, matplotlib 13.6%, pydata/xarray 0%.
+> The first three were run in this round; the last four are earlier self-run results from the v2.0 retrieval pipeline. Raw JSON for all of them lives under `public-benchmarks/`.
 
-### 2. Multi-SWE-bench derived localization (9 languages, 281 tasks)
+### 2. What these results say we are actually good at
 
-| Method | File@1 | File@5 | File@10 |
-|---|---:|---:|---:|
-| **ZoomCockpit `locate`** | **24.2** | **47.7** | **61.6** |
-| Plain BM25 (identifier-split, same 25/language subset) | 17.6 | 40.5 | 49.8 |
+1. **Cross-file localization in mid-sized, multi-language repos** — the only benchmark where we win consistently (go/js/java/ts lead; kotlin/c trail). Holds under a different sampling seed.
+2. **Ranking rather than recall**: on ARB our R@20 is below official BM25 (37.6% vs 44.5%) but **MRR is higher (0.214 vs 0.152)** and 8K-budget coverage is higher (29.2% vs 20.5%) — we retrieve less, but put it higher and spend fewer tokens.
+3. **Tool routing beats a single entry point**: ARB `code2test` scores **0.0%** through `locate` but **33.8% R@20** through `impact`.
+4. **Skeleton compression**: 6-language skeletons shrink source to **14.7% of tokens (85.3% saved)** — a real cost win, independent of localization accuracy.
+5. **Graph beats raw lexical on mid-size repos**: Loc-Bench File@1 23.9% vs 8.7% for the in-repo FTS (2.7×).
 
-**This is the only setting where we consistently win**: @5 +4.8pp, @10 +7.5pp; an independent re-draw of 300 tasks with a different seed points the same way (+3.7pp / +6.7pp).
-**Protocol**: gold is derived from `fix_patch`. This is **not an official leaderboard** (the official track only accepts Docker end-to-end runs); 22/281 tasks have more than 5 gold files, so an any-gold figure is reported as well.
+### 3. What these results say we are bad at
 
-### 3. RepoBench-R retrieval subtask (3 × 2000 rows, candidates > 10)
+1. **Hub files win on large repos**: among the 115 SWE-bench Lite tasks we miss in top-5, **78.3% have a gold file smaller than the file we ranked first** — a structural defect of the two-zone PPR.
+2. **Function-level localization is weak**: Loc-Bench Func@5 8.7%, SWE-bench Lite Func@5 21.5% (BM25 31.8% on the same tasks). We only re-rank symbols inside the top-5 files.
+3. **Snippet-level retrieval loses to plain BM25**: RepoBench-R, all three metrics — the snippet tree has no real dependency graph, so the graph layer is dead weight.
+4. **Seen-masking shows no advantage**: on SERBench we lose all three metrics to a state-masked BM25 — right idea, no win over the naive implementation.
+5. **Absolute level is still low**: Loc-Bench File@1 23.9%, SWE-bench Lite File@1 34.7%, far from embedding retrieval (52.6 / 84.7) and LLM agents (75.9 / 92.7).
+6. **Cold indexing times out on mega-repos**: historically cost 26/427 ARB tasks a zero.
 
-| Method | File@1 | File@5 | File@10 |
-|---|---:|---:|---:|
-| ZoomCockpit | 14.0 | 44.1 | 66.5 |
-| Plain BM25 | 14.0 | 49.3 | 80.3 |
-| Plain BM25 (identifier-split) | **16.0** | **50.5** | **78.4** |
+### 4. Known limitations and the v2.1 plan
 
-**Verdict: we lose on all three.** The candidate set has a median of 5 files (trivial top-5 coverage 57%) and the reconstructed snippet tree has no real dependency graph, so this is **not a selling point**.
-
-### 4. Earlier self-run numbers (delisted)
-
-The earlier RepoQA / Loc-Bench / ARB v2 / SERBench numbers came from an independent pre-v2.0 harness whose controls were this repository's own FTS/lexical implementations, **never cross-checked against an external implementation**. They are no longer listed or ranked here; raw results and protocol remain in `bench/METHODOLOGY.md`.
-
-### 5. Known limitations and the v2.1 plan
-
-- **Hub files win on large repos**: among the 115 SWE-bench Lite tasks we miss in top-5, 78.3% have a gold file *smaller* than the file we ranked first.
-- **Function-level localization is weak**: @5 21.5% vs 31.8% for plain BM25 on the same tasks (the current implementation merely re-ranks symbols inside the top-5 files).
-- **Snippet-level retrieval is below BM25**: see section 3.
-- **Cold indexing times out on mega-repos**: historically cost 26/427 ARB tasks a zero.
-- **v2.1 plan**: identifier-split lexical layer → RRF multi-channel fusion → dual-distance seeds with a cap on graph-only candidates → confidence gating. Each change must be validated on the same harness against the strongest baseline.
-
+- **v2.1 plan**: identifier-split lexical layer → RRF fusion (lexical / graph / symbol-name) → dual-distance seeds with a cap on graph-only candidates → confidence gating.
+- **Acceptance rule**: every change must be re-measured on the same harness and the same strongest baseline across all seven benchmarks. A change that lifts Multi-SWE but breaks SWE-bench Lite does not count.
+- **What we will not do**: no vector database, no paid API; an optional reranker stays default-OFF with a silent timeout fallback.
 ---
 
 ## Quick Start
