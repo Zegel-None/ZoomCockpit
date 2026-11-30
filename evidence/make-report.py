@@ -5,6 +5,7 @@ Usage:  python make-report.py [--out <file>]
 """
 import argparse
 import json
+import os
 import statistics
 import subprocess
 from collections import Counter, defaultdict
@@ -17,15 +18,18 @@ MSWE2 = LAB / "multiswe-results2"
 RB = LAB / "repobench-results"
 RBB = LAB / "repobench-bm25"
 RB2 = LAB / "repobench-results-2k"
-COCKPIT = Path(r"D:\Agent-Studio\Antigravity-Workspace\ZoomCockpit-evidence-dev")
+# Repo under test. Defaults to the repository this evidence/ directory lives in;
+# override with --cockpit or ZOOMCOCKPIT_REPO when the harness sits outside the repo.
+COCKPIT = Path(os.environ.get("ZOOMCOCKPIT_REPO", LAB.parent))
 
 
-def repo_meta():
+def repo_meta(cockpit: Path = None, head_override: str = None):
     try:
-        head = subprocess.run(["git", "-C", str(COCKPIT), "rev-parse", "--short", "HEAD"],
+        repo_dir = cockpit or COCKPIT
+        head = head_override or subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True, timeout=30).stdout.strip()
-        ver = (COCKPIT / "VERSION").read_text(encoding="utf8").strip()
-        dirty = subprocess.run(["git", "-C", str(COCKPIT), "status", "--porcelain"],
+        ver = (repo_dir / "VERSION").read_text(encoding="utf8").strip()
+        dirty = subprocess.run(["git", "-C", str(repo_dir), "status", "--porcelain"],
                                capture_output=True, text=True, timeout=30).stdout.strip()
         return ver, head, ("干净" if not dirty else f"{len(dirty.splitlines())} 个未提交改动")
     except Exception:  # noqa: BLE001
@@ -428,9 +432,14 @@ def rb_section():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=LAB / "RESULTS-authoritative-2026-11-30.md")
+    ap.add_argument("--cockpit", type=Path, default=None, help="repository under test (default: parent of this file)")
+    ap.add_argument("--head", default=None, help="pin the reported commit, e.g. the one the numbers were measured at")
     a = ap.parse_args()
     swe, _ = swe_section()
-    ver, head, dirty = repo_meta()
+    global COCKPIT
+    if a.cockpit is not None:
+        COCKPIT = a.cockpit
+    ver, head, dirty = repo_meta(COCKPIT, a.head)
     body = f"""# ZoomCockpit v2.0 · 权威基准实测（离线、无模型、无 harness）
 
 > 代码版本：`{COCKPIT}` · VERSION **{ver}** · HEAD **{head}** · 工作区 **{dirty}**。
