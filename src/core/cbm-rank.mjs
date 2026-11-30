@@ -470,7 +470,8 @@ function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { 
   if (!(totalSeed > 0)) return { fileMaxScores: new Float64Array(totalFiles), pprSymbolsByFile: new Map() };
   for (let i = 0; i < csr.n; i++) s[i] /= totalSeed;
 
-  const { rowPtr, colIdx, val, selfRetain, n } = csr;
+  const { rowPtr, colIdx, val, n } = csr;
+  const selfRetain = csr.selfRetain || null;
   let r = new Float64Array(s);
   for (let iter = 0; iter < iters; iter++) {
     const next = new Float64Array(n);
@@ -488,7 +489,7 @@ function runCsrSymbolPpr(symGraph, fileSeedWeights, functionsByFile, signals, { 
       for (let e = start; e < end; e++) {
         next[colIdx[e]] += scale * val[e];
       }
-      if (selfRetain[u] > 0) {
+      if (selfRetain && selfRetain[u] > 0) {
         next[u] += scale * selfRetain[u];
       }
     }
@@ -741,7 +742,7 @@ export function rankCandidatesRrf(graph, {
             if (sPtr === ePtr) { dangling += ru; continue; }
             const scale = (1 - alpha) * ru;
             for (let e = sPtr; e < ePtr; e++) next[liteCsr.colIdx[e]] += scale * liteCsr.val[e];
-            if (liteCsr.selfRetain[u] > 0) next[u] += scale * liteCsr.selfRetain[u];
+            if (liteCsr.selfRetain && liteCsr.selfRetain[u] > 0) next[u] += scale * liteCsr.selfRetain[u];
           }
           const teleport = alpha + (1 - alpha) * dangling;
           let l1 = 0;
@@ -1066,12 +1067,14 @@ export function rankRepositoryFunctions(projectRoot, query, topFiles, { handle =
   for (let fi = 0; fi < topFiles.length; fi++) {
     const file = topFiles[fi];
     const fileRrf = 1 / (CORMACK_RRF_K + fi + 1);
-    const syms = rankFileSymbols(projectRoot, file, query, {
+    const rawSyms = rankFileSymbols(projectRoot, file, query, {
       handle: h,
       functionsByFile: seedMeta?.functionsByFile || null,
       pprSymbolsByFile: rrfRes.pprSymbolsByFile,
       limit: 8
-    }).filter((s) => s.label !== 'Class');
+    });
+    const fnSyms = rawSyms.filter((s) => s.label !== 'Class');
+    const syms = fnSyms.length > 0 ? fnSyms : rawSyms.slice(0, 2);
 
     for (let si = 0; si < syms.length; si++) {
       const id = formatFuncId(file, syms[si]);

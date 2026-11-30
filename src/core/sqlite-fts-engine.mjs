@@ -6,11 +6,21 @@ import { join, resolve } from 'node:path';
 import { sha256 } from '../shared/hash.mjs';
 import { CK_CACHE_SCHEMA } from './cockpit-cache.mjs';
 
-const FTS_ENGINE_VERSION = 'zc-fts5-v4';
+const FTS_ENGINE_VERSION = 'zc-fts5-v5';
 const FTS_MEM_HANDLES = new Map();
 const FTS_MEM_MAX = 8;
 const MAX_INDEX_FILE_BYTES = 524288; // 512 KB covers large modules like Django query.py without OOM on minified bundles
-const LITE_DEF_RE = /^(\s*)(?:export\s+)?(?:default\s+)?(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:async\s+)?(?:def|class|function|func|fn|struct|interface|type|enum|trait|impl)\s+([A-Za-z_][A-Za-z0-9_]*)/;
+
+const LITE_CLASS_RE = /^(\s*)(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|internal|abstract|final|sealed|open|data|partial|static)\s+)*(?:class|struct|interface|trait|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/;
+const LITE_RUST_IMPL_RE = /^(\s*)impl(?:\s*<[^>]*>)?\s+(?:[A-Za-z_][A-Za-z0-9_:<>]*\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)/;
+const LITE_FUNC_RE = /^(\s*)(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|internal|static|async|pub(?:\([^)]*\))?|unsafe|const|extern(?:\s+"[^"]+")?)\s+)*(?:def|function\s*\*?|func|fn)\s+(?:\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\*?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*\)\s*)?([A-Za-z_$][A-Za-z0-9_$]*)/;
+const LITE_ARROW_RE = /^(\s*)(?:export\s+)?(?:const|let|public|private|protected|readonly|static)\s+(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/;
+const EXPLICIT_MEMBER_MOD_RE = /^(?:public|private|protected|override|virtual)\b/;
+const CONTROL_KEYWORDS = new Set([
+  'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'catch', 'try', 'finally',
+  'return', 'throw', 'new', 'delete', 'typeof', 'void', 'yield', 'await', 'import',
+  'export', 'from', 'super', 'this', 'with', 'synchronized', 'using', 'lock', 'sizeof'
+]);
 
 let sqliteCtor = undefined;
 
@@ -41,33 +51,219 @@ function readUtf8Bounded(absPath, size) {
   }
 }
 
-function extractLightweightSymbolSpans(lines) {
-  const defs = [];
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(LITE_DEF_RE);
-    if (!m) continue;
-    defs.push({
-      name: m[2],
-      label: /\bclass\b|\bstruct\b|\binterface\b|\btrait\b/.test(lines[i]) ? 'Class' : 'Function',
-      qn: m[2],
-      startLine: i + 1
-    });
+function scanLineBraces(line, inBlockComment) {
+  let opens = 0;
+  let closes = 0;
+  let block = inBlockComment;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const next = line[i + 1];
+    if (block) {
+      if (ch === '*' && next === '/') { block = false; i++; }
+      continue;
+    }
+    if (ch === '/' && next === '*') { block = true; i++; continue; }
+    if (ch === '/' && next === '/') break;
+    if (ch === '"' || ch === '\'' || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < line.length) {
+        if (line[i] === '\\') { i += 2; continue; }
+        if (line[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{') opens++;
+    else if (ch === '}') closes++;
   }
+  return { opens, closes, inBlockComment: block };
+}
+
+function hasBodyBraceSoon(lines, idx) {
+  for (let k = idx; k < Math.min(lines.length, idx + 6); k++) {
+    const seg = lines[k].replace(/\/\/.*$/, '');
+    const bracePos = seg.indexOf('{');
+    const semiPos = seg.indexOf(';');
+    if (bracePos >= 0 && (semiPos < 0 || bracePos < semiPos)) return true;
+    if (semiPos >= 0 && k === idx) return false;
+  }
+  return false;
+}
+
+function matchClassMemberMethod(trimmed, insideBraceClass) {
+  if (!insideBraceClass && !EXPLICIT_MEMBER_MOD_RE.test(trimmed)) return null;
+  const parenIdx = trimmed.indexOf('(');
+  if (parenIdx <= 0) return null;
+  let head = trimmed.slice(0, parenIdx).trim();
+  if (!head || head.startsWith('@') || /[=;{}?:]/.test(head)) return null;
+  // Strip trailing generic parameter clause e.g. `fetchData<T extends Record<string, any>>`
+  while (head.endsWith('>')) {
+    let depth = 0;
+    let openPos = -1;
+    for (let i = head.length - 1; i >= 0; i--) {
+      if (head[i] === '>') depth++;
+      else if (head[i] === '<') {
+        depth--;
+        if (depth === 0) { openPos = i; break; }
+      }
+    }
+    if (openPos < 0) return null;
+    head = head.slice(0, openPos).trim();
+  }
+  const tokens = head.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const rawName = tokens[tokens.length - 1].replace(/^\*/, '');
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(rawName) || CONTROL_KEYWORDS.has(rawName)) return null;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const tok = tokens[i].replace(/<[^>]*>/g, '');
+    if (!/^[A-Za-z_$][A-Za-z0-9_$[\]*&]*$/.test(tok) || CONTROL_KEYWORDS.has(tok)) return null;
+  }
+  return rawName;
+}
+
+export function extractLightweightSymbolSpans(lines) {
+  const defs = [];
+  const openBraceDefs = [];
+  const pyClasses = [];
+  let braceDepth = 0;
+  let inBlockComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    const wasInBlock = inBlockComment;
+    const { opens, closes, inBlockComment: nextBlock } = scanLineBraces(rawLine, inBlockComment);
+    inBlockComment = nextBlock;
+    const depthBefore = braceDepth;
+    const depthAfter = Math.max(0, braceDepth + opens - closes);
+
+    if (!wasInBlock && trimmed && !trimmed.startsWith('//') && !trimmed.startsWith('#') && !trimmed.startsWith('*')) {
+      const indent = rawLine.match(/^\s*/)?.[0].length || 0;
+      while (pyClasses.length > 0 && indent <= pyClasses[pyClasses.length - 1].indent) {
+        const closedPy = pyClasses.pop();
+        closedPy.def.endLine = Math.max(closedPy.def.startLine, i);
+      }
+
+      const activeBraceClass = [...openBraceDefs].reverse().find((d) => d.def.label === 'Class' && d.bodyDepth === depthBefore);
+      const activePyClass = pyClasses.length > 0 ? pyClasses[pyClasses.length - 1] : null;
+      const enclosingClassName = activeBraceClass?.def.name || activePyClass?.def.name || '';
+
+      let matched = null;
+      const clsMatch = rawLine.match(LITE_CLASS_RE) || rawLine.match(LITE_RUST_IMPL_RE);
+      if (clsMatch) {
+        matched = { name: clsMatch[2], label: 'Class', qn: clsMatch[2], indent };
+      } else {
+        const fnMatch = rawLine.match(LITE_FUNC_RE);
+        if (fnMatch) {
+          const goRecv = fnMatch[2] || '';
+          const fnName = fnMatch[3];
+          const owner = goRecv || enclosingClassName;
+          matched = {
+            name: fnName,
+            label: owner ? 'Method' : 'Function',
+            qn: owner ? `${owner}.${fnName}` : fnName,
+            indent
+          };
+        } else {
+          const arrowMatch = rawLine.match(LITE_ARROW_RE);
+          if (arrowMatch && (indent === 0 || Boolean(activeBraceClass))) {
+            const fnName = arrowMatch[2];
+            matched = {
+              name: fnName,
+              label: enclosingClassName ? 'Method' : 'Function',
+              qn: enclosingClassName ? `${enclosingClassName}.${fnName}` : fnName,
+              indent
+            };
+          } else if (indent > 0 && hasBodyBraceSoon(lines, i)) {
+            const memberName = matchClassMemberMethod(trimmed, Boolean(activeBraceClass));
+            if (memberName) {
+              matched = {
+                name: memberName,
+                label: 'Method',
+                qn: enclosingClassName ? `${enclosingClassName}.${memberName}` : memberName,
+                indent
+              };
+            }
+          }
+        }
+      }
+
+      if (matched) {
+        const def = {
+          name: matched.name,
+          label: matched.label,
+          qn: matched.qn,
+          indent: matched.indent,
+          startLine: i + 1,
+          endLine: 0
+        };
+        defs.push(def);
+        if (opens > 0) {
+          if (depthAfter <= depthBefore) {
+            def.endLine = i + 1;
+          } else {
+            openBraceDefs.push({ def, baseDepth: depthBefore, bodyDepth: depthAfter, pendingBrace: false });
+          }
+        } else if (trimmed.endsWith(':') && braceDepth === 0) {
+          if (def.label === 'Class') pyClasses.push({ def, indent: matched.indent });
+        } else if (hasBodyBraceSoon(lines, i)) {
+          openBraceDefs.push({ def, baseDepth: depthBefore, bodyDepth: depthBefore + 1, pendingBrace: true });
+        }
+      }
+    }
+
+    // Resolve multi-line signatures opening `{` on subsequent lines and closing `}` scopes
+    for (let k = openBraceDefs.length - 1; k >= 0; k--) {
+      const entry = openBraceDefs[k];
+      if (entry.def.startLine === i + 1) continue;
+      if (entry.pendingBrace && opens > 0) {
+        entry.pendingBrace = false;
+        entry.bodyDepth = depthAfter;
+        if (depthAfter <= entry.baseDepth) {
+          entry.def.endLine = i + 1;
+          openBraceDefs.splice(k, 1);
+        }
+      } else if (!entry.pendingBrace && depthAfter <= entry.baseDepth) {
+        entry.def.endLine = i + 1;
+        openBraceDefs.splice(k, 1);
+      }
+    }
+
+    braceDepth = depthAfter;
+  }
+
+  for (const entry of openBraceDefs) {
+    if (!entry.def.endLine) entry.def.endLine = lines.length;
+  }
+  for (const py of pyClasses) {
+    if (!py.def.endLine) py.def.endLine = lines.length;
+  }
+
   if (defs.length === 0) return [];
   const spans = [];
   for (let i = 0; i < defs.length; i++) {
     const cur = defs[i];
-    const nextStart = i + 1 < defs.length ? defs[i + 1].startLine - 1 : lines.length;
-    const endLine = Math.max(cur.startLine, Math.min(lines.length, nextStart, cur.startLine + 160));
+    let endLine = cur.endLine;
+    if (!endLine) {
+      let nextBound = lines.length;
+      for (let j = i + 1; j < defs.length; j++) {
+        if (defs[j].indent <= cur.indent) {
+          nextBound = defs[j].startLine - 1;
+          break;
+        }
+      }
+      endLine = Math.max(cur.startLine, Math.min(lines.length, nextBound, cur.startLine + 160));
+    }
     spans.push({
       name: cur.name,
       label: cur.label,
       qn: cur.qn,
       startLine: cur.startLine,
-      endLine
+      endLine: Math.max(cur.startLine, Math.min(lines.length, endLine))
     });
   }
-  return spans.slice(0, 140);
+  return spans.slice(0, 160);
 }
 
 function loadCbmSymbolsByFile(handle, files) {
@@ -274,7 +470,14 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
       for (const sp of spans) {
         const sLine = Math.max(1, Math.min(lines.length || 1, sp.startLine));
         const eLine = Math.max(sLine, Math.min(lines.length || 1, sp.endLine));
-        const sliceText = lines.slice(sLine - 1, eLine).join('\n');
+        let ftsEndLine = Math.min(eLine, sLine + 160);
+        if (sp.label === 'Class' || sp.label === 'Struct' || sp.label === 'Interface') {
+          const firstChild = spans.find((ch) => ch.startLine > sp.startLine && ch.startLine <= sp.endLine);
+          if (firstChild) {
+            ftsEndLine = Math.max(sLine, Math.min(ftsEndLine, firstChild.startLine - 1));
+          }
+        }
+        const sliceText = lines.slice(sLine - 1, ftsEndLine).join('\n');
         const chunkTokens = buildTokenStream(tokenizeFn, `${sp.qn} ${sp.name}\n${sliceText}`);
         if (!chunkTokens) continue;
         const cRow = insSymChunk.run(item.file, sp.name, sp.label, sp.qn, sLine, eLine);

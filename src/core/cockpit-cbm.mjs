@@ -29,20 +29,30 @@ function loadDatabaseSyncCtor() {
   return cachedSqliteCtor;
 }
 
-function isRunnableCbmBinary(binPath) {
+export function isRunnableCbmBinary(binPath) {
   if (!binPath || !existsSync(binPath)) return false;
   let stamp = '';
   try {
     const st = statSync(binPath);
-    if (!st.isFile()) return false;
+    if (!st.isFile() || st.size <= 0) return false;
     stamp = `${binPath}|${st.mtimeMs}|${st.size}`;
   } catch {
     return false;
   }
   const cached = CBM_BIN_LIVENESS_CACHE.get(stamp);
   if (cached !== undefined) return cached;
-  const probe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
-  const ok = !probe.error && probe.status === 0;
+  // On Windows, a valid .exe file has no glibc dynamic linker mismatch; avoid false negatives on CLI flags or AV cold-start latency.
+  if (process.platform === 'win32') {
+    CBM_BIN_LIVENESS_CACHE.set(stamp, true);
+    return true;
+  }
+  const probe = spawnSync(binPath, ['cli', '--help'], { input: '', encoding: 'utf8', timeout: 5000, windowsHide: true });
+  const stderr = String(probe.stderr || '');
+  const fatalLoader = Boolean(probe.error)
+    || probe.status === 126
+    || probe.status === 127
+    || /GLIBC_|libc\.so|Exec format error|cannot execute binary file|not a dynamic executable/i.test(stderr);
+  const ok = !fatalLoader;
   CBM_BIN_LIVENESS_CACHE.set(stamp, ok);
   return ok;
 }
@@ -52,10 +62,11 @@ export function resolveCbmBinary(projectRoot) {
   if (envBin === 'disabled') return null;
   if (envBin && isRunnableCbmBinary(envBin)) return envBin;
   const exe = process.platform === 'win32' ? 'codebase-memory-mcp.exe' : 'codebase-memory-mcp';
+  const userHomes = [...new Set([homedir(), process.env.USERPROFILE, process.env.HOME].filter(Boolean))];
   const extraDirs = [
     ...(projectRoot ? [join(resolve(projectRoot), '.cockpit', 'bin'), join(resolve(projectRoot), 'workflows', '.deps', '_shared', '.bin')] : []),
-    join(homedir(), '.cache', 'zoom-cockpit', 'bin'),
-    join(homedir(), '.dsh', 'tools', 'zoom-cockpit', 'bin'),
+    ...userHomes.flatMap((h) => [join(h, '.cache', 'zoom-cockpit', 'bin'), join(h, '.dsh', 'tools', 'zoom-cockpit', 'bin')]),
+    ...(process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, 'zoom-cockpit', 'bin')] : []),
     ...(process.env.PATH || '').split(delimiter).filter(Boolean)
   ];
   for (const dir of extraDirs) {
@@ -109,22 +120,41 @@ export function resolveLocateCbmTimeoutMs() {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20000;
 }
 
+export function resolveCbmIndexTimeoutMs() {
+  const raw = process.env.COCKPIT_CBM_INDEX_TIMEOUT_MS ?? process.env.COCKPIT_CBM_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 180000;
+  const low = String(raw).trim().toLowerCase();
+  if (low === 'infinity' || low === 'none' || low === 'off') return Infinity;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 180000;
+}
+
 function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   cbmCloseStaleHandlesForRoot(root);
   mkdirSync(slotDir, { recursive: true });
   const cliArgs = ['cli', '--quiet', 'index_repository', JSON.stringify({ repo_path: root })];
   const opts = { cwd: root, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', windowsHide: true };
+  const maxIndexMs = resolveCbmIndexTimeoutMs();
   const index = () => {
-    const remaining = Math.floor(deadline - performance.now());
-    return remaining > 0 ? spawnSync(bin, cliArgs, { ...opts, timeout: Math.min(60000, remaining) }) : null;
+    const remaining = deadline - performance.now();
+    if (!(remaining > 0)) return null;
+    const perAttemptMs = Math.min(maxIndexMs, remaining);
+    return spawnSync(bin, cliArgs, {
+      ...opts,
+      ...(Number.isFinite(perAttemptMs) ? { timeout: Math.max(1, Math.floor(perAttemptMs)) } : {})
+    });
   };
   let r = index();
-  const timedOut = Boolean(r?.error && r.error.code === 'ETIMEDOUT');
-  if (r && !timedOut && (r.error || r.status !== 0) && process.platform === 'win32' && deadline - performance.now() > 500) {
-    Atomics.wait(CBM_WAIT_SLICE, 0, 0, 150);
+  if (r && (r.error || r.status !== 0) && deadline - performance.now() > 2000) {
+    Atomics.wait(CBM_WAIT_SLICE, 0, 0, 200);
     r = index();
   }
-  if (!r || r.error || r.status !== 0) return null;
+  if (!r || r.error || r.status !== 0) {
+    if (r?.error?.code === 'ETIMEDOUT' && process.env.COCKPIT_SILENT_CBM_WARN !== '1') {
+      process.stderr.write(`[zoom-cockpit] warn: CBM indexing timed out for ${root}; set COCKPIT_CBM_TIMEOUT_MS to increase.\n`);
+    }
+    return null;
+  }
   const found = locateProjectSqliteFile(slotDir, r.stdout || '');
   if (!found) return null;
   const payload = { fp, project: found.project, dbPath: found.dbPath };

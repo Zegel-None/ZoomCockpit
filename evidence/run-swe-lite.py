@@ -341,6 +341,7 @@ def main():
         **os.environ,
         "COCKPIT_CBM_BIN": str(args.cbm.resolve()),
         "COCKPIT_CBM_CACHE_DIR": str(args.index_cache.resolve()),
+        "COCKPIT_CBM_TIMEOUT_MS": os.environ.get("COCKPIT_CBM_TIMEOUT_MS", "300000"),
     }
 
     rows = pq.read_table(args.parquet).to_pylist()

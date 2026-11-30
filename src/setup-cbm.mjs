@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { resolveCbmBinary } from './core/cockpit-cbm.mjs';
+import { isRunnableCbmBinary, resolveCbmBinary } from './core/cockpit-cbm.mjs';
 
 const CBM_REPO = 'DeusData/codebase-memory-mcp';
 
@@ -60,10 +60,11 @@ export async function runSetupCbm({ projectRoot = process.cwd(), checkOnly = fal
   if (process.platform !== 'win32') {
     try { chmodSync(binPath, 0o755); } catch { /* ignore */ }
   }
-  const probe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-  if (probe.error || probe.status !== 0) {
-    return { exitCode: 2, stderr: `二进制自检失败（${probe.stderr || probe.error?.message || '无法执行'}）：${binPath}` };
+  if (!isRunnableCbmBinary(binPath)) {
+    return { exitCode: 2, stderr: `二进制自检失败（无法在当前系统加载执行）：${binPath}` };
   }
-  const payload = { installed: true, binaryPath: binPath, source: url, version: String(probe.stdout || '').trim() };
+  const probe = spawnSync(binPath, ['--version'], { input: '', encoding: 'utf8', timeout: 3000, windowsHide: true });
+  const version = !probe.error && probe.status === 0 ? String(probe.stdout || '').trim() : '';
+  const payload = { installed: true, binaryPath: binPath, source: url, ...(version ? { version } : {}) };
   return { exitCode: 0, stdout: json ? JSON.stringify(payload, null, 2) : `安装成功：${binPath}` };
 }

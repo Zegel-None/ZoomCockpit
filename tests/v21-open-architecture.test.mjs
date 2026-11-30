@@ -27,8 +27,10 @@ describe('ZoomCockpit v2.1 Open-Architecture Upgrades', () => {
   it('resolves portable static-musl Linux archives in setup-cbm to avoid glibc runtime mismatches', () => {
     const linuxX64 = resolveCbmReleaseAsset('linux', 'x64');
     const linuxArm64 = resolveCbmReleaseAsset('linux', 'arm64');
-    expect(linuxX64?.archive).toBe('codebase-memory-mcp-linux-amd64-portable.tar.gz');
-    expect(linuxArm64?.archive).toBe('codebase-memory-mcp-linux-arm64-portable.tar.gz');
+    const winX64 = resolveCbmReleaseAsset('win32', 'x64');
+    expect(linuxX64).toEqual({ asset: 'codebase-memory-mcp-linux-amd64-portable.tar.gz', exe: 'codebase-memory-mcp' });
+    expect(linuxArm64).toEqual({ asset: 'codebase-memory-mcp-linux-arm64-portable.tar.gz', exe: 'codebase-memory-mcp' });
+    expect(winX64).toEqual({ asset: 'codebase-memory-mcp-windows-amd64.zip', exe: 'codebase-memory-mcp.exe' });
   });
 
   it('prevents giant 50-symbol utility hub files from drowning focused 1-hop collaborators via Max-Node Symbol-PPR', () => {
@@ -92,7 +94,13 @@ describe('ZoomCockpit v2.1 Open-Architecture Upgrades', () => {
         totalFiles,
         symNodes,
         fileSymbols,
-        csr: { n: totalNodes, rowPtr, colIdx: Int32Array.from(cols), val: Float64Array.from(vals) }
+        csr: {
+          n: totalNodes,
+          rowPtr,
+          colIdx: Int32Array.from(cols),
+          val: Float64Array.from(vals),
+          selfRetain: new Float64Array(totalNodes)
+        }
       }
     };
 
@@ -102,6 +110,20 @@ describe('ZoomCockpit v2.1 Open-Architecture Upgrades', () => {
     });
     expect(res.topSlice[0].file).toBe('src/caller.ts');
     expect(res.topSlice[1].file).toBe('src/target-collab.ts');
+
+    // Also verify external callers constructing minimal CSR without selfRetain do not throw
+    const minimalGraph = {
+      ...graph,
+      symGraph: {
+        ...graph.symGraph,
+        csr: { n: totalNodes, rowPtr, colIdx: Int32Array.from(cols), val: Float64Array.from(vals) }
+      }
+    };
+    const minimalRes = rankCandidatesRrf(minimalGraph, {
+      lexicalRanked: [{ file: 'src/caller.ts', score: 1, rawScore: 5, seen: false }],
+      k: 3
+    });
+    expect(minimalRes.topSlice[1].file).toBe('src/target-collab.ts');
   });
 
   it('locates deep line-200 query-relevant methods over top-of-file helpers via SQLite FTS5 symbol chunks', () => {
@@ -127,6 +149,7 @@ describe('ZoomCockpit v2.1 Open-Architecture Upgrades', () => {
       );
       expect(syms.length).toBeGreaterThan(0);
       expect(syms[0].name).toBe('recalculateWithholdingTaxRounding');
+      expect(syms[0].label).toBe('Method');
       expect(syms[0].startLine).toBeGreaterThan(30);
 
       const repoFuncs = rankRepositoryFunctions(
@@ -135,7 +158,7 @@ describe('ZoomCockpit v2.1 Open-Architecture Upgrades', () => {
         ['src/billing/reconciler.ts'],
         { handle: null, limit: 5 }
       );
-      expect(repoFuncs[0]).toContain('recalculateWithholdingTaxRounding');
+      expect(repoFuncs[0]).toBe('src/billing/reconciler.ts:InvoiceReconciler.recalculateWithholdingTaxRounding');
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
