@@ -7,17 +7,18 @@
 
 ## 1. 你要接手的是什么
 
-| 项 | 值 |
+**只有 `main` 一个分支。** 所有能在远端用得上的东西都已经在 main 里：
+
+| 内容 | 位置 |
 |---|---|
-| 仓库 | `https://github.com/Zegel-None/ZoomCockpit` |
-| **`main`** | v2.0.0 + 全部基准脚手架与结果（`evidence/`）+ 施工蓝图（`docs/planning/`） |
-| **`feat/v2.1-rrf-repomap-rerank`** | **v2.1 的工作分支**：RRF 融合、repomap-lite、正文 BM25、可选 rerank 客户端，**测试 60/60 全绿** |
-| 下一步 | 在该分支上继续：把 `evidence/06-提升方向-外部借鉴-2026-11-30.md` 里的第 1–3 条做完，并用 `evidence/` 的同一套 harness 复测 |
+| v2.0 已发布基线 + **v2.1 进行中的代码**（RRF 融合、repomap-lite、正文 BM25、可选 rerank；测试 60/60 绿） | `src/`、`tests/` |
+| 七个公开基准的脚手架与原始结果 | `evidence/` |
+| 施工蓝图与历史交接 | `docs/planning/` |
+| 环境清单（就是本文件） | `REMOTE-DEV.md` |
 
 ```bash
 git clone https://github.com/Zegel-None/ZoomCockpit.git
-cd ZoomCockpit
-git switch feat/v2.1-rrf-repomap-rerank      # 开发用这个分支；main 是已发布基线
+cd ZoomCockpit            # 直接在 main 上开发
 ```
 
 ---
