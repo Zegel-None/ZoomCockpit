@@ -148,3 +148,15 @@
 8. Bench4BL 的 Java issue 文本里 88.6% 直接出现 gold 类名（33.0% 出现文件名）
 9. RepoBench 未重跑：本轮队列聚焦定位类，检索类沿用 v2.0 结果
 10. 仍缺 8 个 Bench4BL 科目（COMPRESS/CONFIGURATION/CRYPTO/WEAVER/ENTESB/JBMETA/AMQP/LDAP），SourceForge 对脚本客户端 403
+
+## 追加：Bench4BL 扩样（2026-11-30 22:25）
+
+新增 3 个科目（COMPRESS 89 / CONFIGURATION 108 / WEAVER 2，共 199 题，cbm=False 0）：
+
+| 批次 | n | @1 | @5 | @10 | any@1 / @5 / @10 |
+|---|---:|---:|---:|---:|---|
+| Commons 5 科目（旧） | 533 | 67.2 | 79.4 | 82.7 | 81.4 / 91.7 / 94.0 |
+| Commons 3 科目（新） | 199 | 51.8 | 74.9 | 80.4 | 67.8 / 92.0 / 96.5 |
+| **Commons 8 科目合并** | **732** | **63.0** | **78.1** | **82.1** | **77.7 / 91.8 / 94.7** |
+
+仍未拿到：CRYPTO（Commons 第 10 个）、JBoss 2 个、Spring 2 个——SourceForge 对这些路径返回项目页而非文件，需人工在文件列表里点。
