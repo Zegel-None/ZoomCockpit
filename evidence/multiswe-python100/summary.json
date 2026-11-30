@@ -1,0 +1,4898 @@
+{
+  "benchmark": {
+    "name": "Multi-SWE-bench",
+    "dataset": "ByteDance-Seed/Multi-SWE-bench",
+    "metric": "derived file-level localization (locate top-k)",
+    "note": "派生定位口径：只评 locate 返回的 top-k 文件是否覆盖 fix_patch 中的改动文件，不跑官方端到端测试，也不等同于 Multi-SWE-bench 官方榜的修复通过率。官方榜没有 localization 赛道。"
+  },
+  "config": {
+    "langs": [
+      "python"
+    ],
+    "per_lang": 100,
+    "seed": 13,
+    "max_repos_per_lang": 12,
+    "max_jsonl_mb": 80.0,
+    "max_query_chars": 8000,
+    "ks": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "cockpit": "D:\\Agent-Studio\\Antigravity-Workspace\\ZoomCockpit-evidence-dev",
+    "cbm": "C:\\Users\\Zegel\\.cache\\zoom-cockpit\\bin\\codebase-memory-mcp.exe",
+    "repos_dir": "D:\\Agent-Studio\\Antigravity-Workspace\\.zc-multiswe\\_snap",
+    "index_cache": "C:\\Users\\Zegel\\AppData\\Local\\Temp\\zc-mswe-idx-p100",
+    "hf_cache": "D:\\Agent-Studio\\Antigravity-Workspace\\.zc-multiswe\\hf-cache",
+    "output_dir": "D:\\Agent-Studio\\Antigravity-Workspace\\Paper-DoneGate-ZoomCockpit\\04-待补外部实验脚手架\\public-benchmarks\\multiswe-python100"
+  },
+  "sample": {
+    "requested_total": 100,
+    "selected_total": 100,
+    "cases_total": 100,
+    "by_lang": {
+      "python": {
+        "requested": 100,
+        "selected": 100,
+        "shortfall": 0,
+        "repos": [
+          {
+            "repo": "django/django",
+            "file": "python/multi_swe_bench_python.jsonl",
+            "size_mb": 31.42,
+            "eligible_rows": 231,
+            "sampled": 99
+          },
+          {
+            "repo": "pallets/flask",
+            "file": "python/multi_swe_bench_python.jsonl",
+            "size_mb": 31.42,
+            "eligible_rows": 1,
+            "sampled": 1
+          }
+        ]
+      }
+    },
+    "source_downloads": [
+      {
+        "file": "python/multi_swe_bench_python.jsonl",
+        "download_ms": 0.0
+      }
+    ]
+  },
+  "gold_parse": {
+    "instances_with_diff_git": 100,
+    "instances_with_fallback_plusplus": 0,
+    "instances_without_gold": 0,
+    "renames": 0,
+    "examples": [
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-10554",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/db/models/sql/compiler.py",
+          "django/db/models/sql/query.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-10880",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/db/models/aggregates.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11066",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/contrib/contenttypes/management/__init__.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11099",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/contrib/auth/validators.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11119",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/template/engine.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11138",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/db/backends/mysql/operations.py",
+          "django/db/backends/oracle/operations.py",
+          "django/db/backends/sqlite3/base.py",
+          "django/db/backends/sqlite3/operations.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11141",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/db/migrations/loader.py"
+        ]
+      },
+      {
+        "lang": "python",
+        "repo": "django/django",
+        "instance_id": "django__django-11163",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "django/forms/models.py"
+        ]
+      }
+    ]
+  },
+  "coverage": {
+    "selected": 100,
+    "cases": 100,
+    "checkouts_ok": 100,
+    "locate_ok": 98,
+    "scored": 98,
+    "cbm_ready_snapshots": 97
+  },
+  "timing": {
+    "instances": 100,
+    "snapshots": 100,
+    "cached_checkouts": 0,
+    "totals_ms": {
+      "download": 336149.0,
+      "extract": 1098099.0,
+      "cold_index": 2788688.4,
+      "locate": 477875.2,
+      "node_wall": 3283014.0
+    },
+    "per_instance_ms": {
+      "download": 3361.5,
+      "extract": 10981.0,
+      "cold_index": 27886.9,
+      "locate": 4778.8,
+      "node_wall": 32830.1
+    },
+    "per_snapshot_median_ms": {
+      "download": 3086.5,
+      "extract": 5664.0,
+      "cold_index": 24421.06,
+      "node_wall": 26382.5,
+      "locate": 1622.47
+    },
+    "per_lang": {
+      "python": {
+        "median_locate_ms": 1622.47,
+        "mean_locate_ms": 4778.75,
+        "median_cold_index_ms": 24421.06,
+        "median_checkout_ms": 8852.0
+      }
+    }
+  },
+  "disk": {
+    "hf_cache_mb": 151.54,
+    "hf_cache_files": 41,
+    "repos_dir_mb": 6168.37,
+    "repos_dir_files": 782158,
+    "index_cache_mb": 31268.52,
+    "index_cache_files": 608,
+    "projected_100_cases_mb": {
+      "repos": 6168.4,
+      "index": 31268.5,
+      "hf": 151.5
+    }
+  },
+  "metrics": {
+    "overall": {
+      "n": 98,
+      "Acc@1": 0.3469,
+      "AnyAcc@1": 0.3776,
+      "Recall@1": 0.358,
+      "Acc@3": 0.5,
+      "AnyAcc@3": 0.5408,
+      "Recall@3": 0.5196,
+      "Acc@5": 0.551,
+      "AnyAcc@5": 0.5918,
+      "Recall@5": 0.5731,
+      "Acc@10": 0.7143,
+      "AnyAcc@10": 0.7245,
+      "Recall@10": 0.7194
+    },
+    "by_lang": {
+      "python": {
+        "requested": 100,
+        "selected": 100,
+        "cases": 100,
+        "scored": 98,
+        "metrics": {
+          "n": 98,
+          "Acc@1": 0.3469,
+          "AnyAcc@1": 0.3776,
+          "Recall@1": 0.358,
+          "Acc@3": 0.5,
+          "AnyAcc@3": 0.5408,
+          "Recall@3": 0.5196,
+          "Acc@5": 0.551,
+          "AnyAcc@5": 0.5918,
+          "Recall@5": 0.5731,
+          "Acc@10": 0.7143,
+          "AnyAcc@10": 0.7245,
+          "Recall@10": 0.7194
+        }
+      }
+    }
+  },
+  "failures": {
+    "checkout_failed": 0,
+    "locate_group_failed": 0,
+    "locate_failed": 2,
+    "gold_empty_after_test_exclusion": 0,
+    "gold_all_missing_in_checkout": 0,
+    "gold_files_missing_in_checkout": 0,
+    "jsonl_row_missing": 0,
+    "query_truncated": 1,
+    "windows_path_skips": {
+      "symlink": 396
+    },
+    "checkout_examples": [],
+    "locate_examples": [
+      {
+        "repo": "django/django",
+        "instance_id": "django__django-16032",
+        "error": "index_unavailable"
+      },
+      {
+        "repo": "django/django",
+        "instance_id": "django__django-14053",
+        "error": "index_unavailable"
+      }
+    ],
+    "skipped_path_examples": [
+      {
+        "repo": "django/django",
+        "commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+        "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+        "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-note.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+        "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+        "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "02c356f2f3945b8075735d485c3cf48cad991011",
+        "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "02c356f2f3945b8075735d485c3cf48cad991011",
+        "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-note.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "02c356f2f3945b8075735d485c3cf48cad991011",
+        "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "02c356f2f3945b8075735d485c3cf48cad991011",
+        "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06909fe084f87a65459a83bd69d7cdbe4fce9a7c",
+        "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06909fe084f87a65459a83bd69d7cdbe4fce9a7c",
+        "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06909fe084f87a65459a83bd69d7cdbe4fce9a7c",
+        "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06909fe084f87a65459a83bd69d7cdbe4fce9a7c",
+        "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06fd4df41afb5aa1d681b853c3c08d8c688ca3a5",
+        "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06fd4df41afb5aa1d681b853c3c08d8c688ca3a5",
+        "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-note.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06fd4df41afb5aa1d681b853c3c08d8c688ca3a5",
+        "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "06fd4df41afb5aa1d681b853c3c08d8c688ca3a5",
+        "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "09914ccf688974e068941f55412b930729bafa06",
+        "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "09914ccf688974e068941f55412b930729bafa06",
+        "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-note.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "09914ccf688974e068941f55412b930729bafa06",
+        "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      },
+      {
+        "repo": "django/django",
+        "commit": "09914ccf688974e068941f55412b930729bafa06",
+        "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+        "reason": "symlink",
+        "detail": "link member not extracted"
+      }
+    ]
+  },
+  "repos": [
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 27079.0,
+      "files_extracted": 6481,
+      "bytes_extracted": 39535606,
+      "checkout_mb": 39.54,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-00ea883ef56fb5e092cbe4a6f7ff2e7470886ac4/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 43539.55,
+      "total_prod_files": 4934,
+      "node_wall_ms": 46360.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "02c356f2f3945b8075735d485c3cf48cad991011",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 6047.0,
+      "files_extracted": 6653,
+      "bytes_extracted": 41825587,
+      "checkout_mb": 41.83,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-02c356f2f3945b8075735d485c3cf48cad991011/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 28749.17,
+      "total_prod_files": 5087,
+      "node_wall_ms": 30937.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "06909fe084f87a65459a83bd69d7cdbe4fce9a7c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3015.0,
+      "extract_ms": 5625.0,
+      "files_extracted": 6141,
+      "bytes_extracted": 36881266,
+      "checkout_mb": 36.88,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06909fe084f87a65459a83bd69d7cdbe4fce9a7c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22593.47,
+      "total_prod_files": 4663,
+      "node_wall_ms": 24954.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "06fd4df41afb5aa1d681b853c3c08d8c688ca3a5",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2984.0,
+      "extract_ms": 5453.0,
+      "files_extracted": 6452,
+      "bytes_extracted": 39294196,
+      "checkout_mb": 39.29,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-06fd4df41afb5aa1d681b853c3c08d8c688ca3a5/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23558.97,
+      "total_prod_files": 4905,
+      "node_wall_ms": 27437.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "09914ccf688974e068941f55412b930729bafa06",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 6047.0,
+      "files_extracted": 6263,
+      "bytes_extracted": 37531816,
+      "checkout_mb": 37.53,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-09914ccf688974e068941f55412b930729bafa06/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24127.7,
+      "total_prod_files": 4771,
+      "node_wall_ms": 26125.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "0ab58c120939093fea90822f376e1866fc714d1f",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 5360.0,
+      "files_extracted": 6587,
+      "bytes_extracted": 40193620,
+      "checkout_mb": 40.19,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-0ab58c120939093fea90822f376e1866fc714d1f/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0ab58c120939093fea90822f376e1866fc714d1f/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0ab58c120939093fea90822f376e1866fc714d1f/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0ab58c120939093fea90822f376e1866fc714d1f/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23946.73,
+      "total_prod_files": 5022,
+      "node_wall_ms": 26500.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "0af9a5fc7d765aa05ea784e2c3237675f3bb4b49",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 5532.0,
+      "files_extracted": 6597,
+      "bytes_extracted": 40275667,
+      "checkout_mb": 40.28,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-0af9a5fc7d765aa05ea784e2c3237675f3bb4b49/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0af9a5fc7d765aa05ea784e2c3237675f3bb4b49/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0af9a5fc7d765aa05ea784e2c3237675f3bb4b49/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0af9a5fc7d765aa05ea784e2c3237675f3bb4b49/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25200.29,
+      "total_prod_files": 5031,
+      "node_wall_ms": 27546.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "0c3981eb5094419fe200eb46c71b5376a2266166",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 8641.0,
+      "files_extracted": 6641,
+      "bytes_extracted": 41513431,
+      "checkout_mb": 41.51,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-0c3981eb5094419fe200eb46c71b5376a2266166/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0c3981eb5094419fe200eb46c71b5376a2266166/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0c3981eb5094419fe200eb46c71b5376a2266166/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-0c3981eb5094419fe200eb46c71b5376a2266166/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": false,
+      "cbm_error": null,
+      "cold_index_ms": 120309.04,
+      "total_prod_files": 0,
+      "node_wall_ms": 245312.0,
+      "locate_ok": 0,
+      "locate_fail": 1
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "14d026cccb144c6877294ba4cd4e03ebf0842498",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3625.0,
+      "extract_ms": 187547.0,
+      "files_extracted": 6075,
+      "bytes_extracted": 36512530,
+      "checkout_mb": 36.51,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-14d026cccb144c6877294ba4cd4e03ebf0842498/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-14d026cccb144c6877294ba4cd4e03ebf0842498/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-14d026cccb144c6877294ba4cd4e03ebf0842498/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-14d026cccb144c6877294ba4cd4e03ebf0842498/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23051.4,
+      "total_prod_files": 4616,
+      "node_wall_ms": 25156.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "179ee13eb37348cd87169a198aec18fedccc8668",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3110.0,
+      "extract_ms": 101890.0,
+      "files_extracted": 6433,
+      "bytes_extracted": 39097740,
+      "checkout_mb": 39.1,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-179ee13eb37348cd87169a198aec18fedccc8668/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-179ee13eb37348cd87169a198aec18fedccc8668/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-179ee13eb37348cd87169a198aec18fedccc8668/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-179ee13eb37348cd87169a198aec18fedccc8668/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": false,
+      "cbm_error": null,
+      "cold_index_ms": 120320.18,
+      "total_prod_files": 0,
+      "node_wall_ms": 240750.0,
+      "locate_ok": 0,
+      "locate_fail": 1
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "19fc6376ce67d01ca37a91ef2f55ef769f50513a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 83157.0,
+      "files_extracted": 6067,
+      "bytes_extracted": 36403709,
+      "checkout_mb": 36.4,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-19fc6376ce67d01ca37a91ef2f55ef769f50513a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-19fc6376ce67d01ca37a91ef2f55ef769f50513a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-19fc6376ce67d01ca37a91ef2f55ef769f50513a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-19fc6376ce67d01ca37a91ef2f55ef769f50513a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 56304.85,
+      "total_prod_files": 4608,
+      "node_wall_ms": 64828.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "1f8382d34d54061eddc41df6994e20ee38c60907",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3297.0,
+      "extract_ms": 40391.0,
+      "files_extracted": 6129,
+      "bytes_extracted": 36740695,
+      "checkout_mb": 36.74,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-1f8382d34d54061eddc41df6994e20ee38c60907/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-1f8382d34d54061eddc41df6994e20ee38c60907/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-1f8382d34d54061eddc41df6994e20ee38c60907/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-1f8382d34d54061eddc41df6994e20ee38c60907/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 53893.81,
+      "total_prod_files": 4651,
+      "node_wall_ms": 55422.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "21aa2a5e785eef1f47beb1c3760fdd7d8915ae09",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3688.0,
+      "extract_ms": 24125.0,
+      "files_extracted": 6070,
+      "bytes_extracted": 36452106,
+      "checkout_mb": 36.45,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-21aa2a5e785eef1f47beb1c3760fdd7d8915ae09/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21aa2a5e785eef1f47beb1c3760fdd7d8915ae09/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21aa2a5e785eef1f47beb1c3760fdd7d8915ae09/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21aa2a5e785eef1f47beb1c3760fdd7d8915ae09/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": false,
+      "cbm_error": null,
+      "cold_index_ms": 120323.22,
+      "total_prod_files": 0,
+      "node_wall_ms": 173500.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "21b1d239125f1228e579b1ce8d94d4d5feadd2a6",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2937.0,
+      "extract_ms": 4719.0,
+      "files_extracted": 6073,
+      "bytes_extracted": 36488477,
+      "checkout_mb": 36.49,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-21b1d239125f1228e579b1ce8d94d4d5feadd2a6/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21b1d239125f1228e579b1ce8d94d4d5feadd2a6/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21b1d239125f1228e579b1ce8d94d4d5feadd2a6/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-21b1d239125f1228e579b1ce8d94d4d5feadd2a6/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22048.77,
+      "total_prod_files": 4614,
+      "node_wall_ms": 23562.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "2c7846d992ca512d36a73f518205015c88ed088c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3016.0,
+      "extract_ms": 5687.0,
+      "files_extracted": 6550,
+      "bytes_extracted": 39882941,
+      "checkout_mb": 39.88,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-2c7846d992ca512d36a73f518205015c88ed088c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2c7846d992ca512d36a73f518205015c88ed088c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2c7846d992ca512d36a73f518205015c88ed088c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2c7846d992ca512d36a73f518205015c88ed088c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24687.61,
+      "total_prod_files": 4999,
+      "node_wall_ms": 26579.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "2d67222472f80f251607ae1b720527afceba06ad",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3000.0,
+      "extract_ms": 5453.0,
+      "files_extracted": 6264,
+      "bytes_extracted": 37536510,
+      "checkout_mb": 37.54,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-2d67222472f80f251607ae1b720527afceba06ad/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2d67222472f80f251607ae1b720527afceba06ad/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2d67222472f80f251607ae1b720527afceba06ad/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2d67222472f80f251607ae1b720527afceba06ad/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23634.89,
+      "total_prod_files": 4772,
+      "node_wall_ms": 25203.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "2e0f04507b17362239ba49830d26fec504d46978",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3109.0,
+      "extract_ms": 4781.0,
+      "files_extracted": 6214,
+      "bytes_extracted": 37344000,
+      "checkout_mb": 37.34,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-2e0f04507b17362239ba49830d26fec504d46978/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2e0f04507b17362239ba49830d26fec504d46978/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2e0f04507b17362239ba49830d26fec504d46978/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2e0f04507b17362239ba49830d26fec504d46978/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22824.09,
+      "total_prod_files": 4730,
+      "node_wall_ms": 24328.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "2f13c476abe4ba787b6cb71131818341911f43cc",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 4938.0,
+      "files_extracted": 6439,
+      "bytes_extracted": 39169681,
+      "checkout_mb": 39.17,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-2f13c476abe4ba787b6cb71131818341911f43cc/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2f13c476abe4ba787b6cb71131818341911f43cc/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2f13c476abe4ba787b6cb71131818341911f43cc/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-2f13c476abe4ba787b6cb71131818341911f43cc/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24156.46,
+      "total_prod_files": 4893,
+      "node_wall_ms": 25781.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "312049091288dbba2299de8d07ea3e3311ed7238",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3047.0,
+      "extract_ms": 5312.0,
+      "files_extracted": 6144,
+      "bytes_extracted": 36913651,
+      "checkout_mb": 36.91,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-312049091288dbba2299de8d07ea3e3311ed7238/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-312049091288dbba2299de8d07ea3e3311ed7238/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-312049091288dbba2299de8d07ea3e3311ed7238/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-312049091288dbba2299de8d07ea3e3311ed7238/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22862.1,
+      "total_prod_files": 4666,
+      "node_wall_ms": 24250.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "361bb8f786f112ee275be136795c0b1ecefff928",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 5125.0,
+      "files_extracted": 6587,
+      "bytes_extracted": 40190292,
+      "checkout_mb": 40.19,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-361bb8f786f112ee275be136795c0b1ecefff928/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-361bb8f786f112ee275be136795c0b1ecefff928/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-361bb8f786f112ee275be136795c0b1ecefff928/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-361bb8f786f112ee275be136795c0b1ecefff928/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25194.93,
+      "total_prod_files": 5022,
+      "node_wall_ms": 28094.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "36bc47069ce071e80c8129500de3b8664d2058a7",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 5313.0,
+      "files_extracted": 6408,
+      "bytes_extracted": 38715283,
+      "checkout_mb": 38.72,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-36bc47069ce071e80c8129500de3b8664d2058a7/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36bc47069ce071e80c8129500de3b8664d2058a7/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36bc47069ce071e80c8129500de3b8664d2058a7/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36bc47069ce071e80c8129500de3b8664d2058a7/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24142.52,
+      "total_prod_files": 4866,
+      "node_wall_ms": 25578.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "36fa071d6ebd18a61c4d7f1b5c9d17106134bd44",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3016.0,
+      "extract_ms": 5891.0,
+      "files_extracted": 6474,
+      "bytes_extracted": 39428771,
+      "checkout_mb": 39.43,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-36fa071d6ebd18a61c4d7f1b5c9d17106134bd44/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36fa071d6ebd18a61c4d7f1b5c9d17106134bd44/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36fa071d6ebd18a61c4d7f1b5c9d17106134bd44/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-36fa071d6ebd18a61c4d7f1b5c9d17106134bd44/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24658.07,
+      "total_prod_files": 4927,
+      "node_wall_ms": 26438.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "3fb7c12158a2402f0f80824f6778112071235803",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3141.0,
+      "extract_ms": 5562.0,
+      "files_extracted": 6167,
+      "bytes_extracted": 36781181,
+      "checkout_mb": 36.78,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-3fb7c12158a2402f0f80824f6778112071235803/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-3fb7c12158a2402f0f80824f6778112071235803/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-3fb7c12158a2402f0f80824f6778112071235803/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-3fb7c12158a2402f0f80824f6778112071235803/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23101.74,
+      "total_prod_files": 4684,
+      "node_wall_ms": 24812.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "437196da9a386bd4cc62b0ce3f2de4aba468613d",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 5047.0,
+      "files_extracted": 6221,
+      "bytes_extracted": 37379061,
+      "checkout_mb": 37.38,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-437196da9a386bd4cc62b0ce3f2de4aba468613d/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-437196da9a386bd4cc62b0ce3f2de4aba468613d/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-437196da9a386bd4cc62b0ce3f2de4aba468613d/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-437196da9a386bd4cc62b0ce3f2de4aba468613d/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23624.95,
+      "total_prod_files": 4735,
+      "node_wall_ms": 26110.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "444b6da7cc229a58a2c476a52e45233001dc7073",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3079.0,
+      "extract_ms": 5375.0,
+      "files_extracted": 6647,
+      "bytes_extracted": 41580671,
+      "checkout_mb": 41.58,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-444b6da7cc229a58a2c476a52e45233001dc7073/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-444b6da7cc229a58a2c476a52e45233001dc7073/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-444b6da7cc229a58a2c476a52e45233001dc7073/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-444b6da7cc229a58a2c476a52e45233001dc7073/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25203.5,
+      "total_prod_files": 5082,
+      "node_wall_ms": 27016.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "45814af6197cfd8f4dc72ee43b90ecde305a1d5a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3187.0,
+      "extract_ms": 4891.0,
+      "files_extracted": 6437,
+      "bytes_extracted": 39126829,
+      "checkout_mb": 39.13,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-45814af6197cfd8f4dc72ee43b90ecde305a1d5a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-45814af6197cfd8f4dc72ee43b90ecde305a1d5a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-45814af6197cfd8f4dc72ee43b90ecde305a1d5a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-45814af6197cfd8f4dc72ee43b90ecde305a1d5a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24383.77,
+      "total_prod_files": 4891,
+      "node_wall_ms": 26157.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "475cffd1d64c690cdad16ede4d5e81985738ceb4",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 5531.0,
+      "files_extracted": 6490,
+      "bytes_extracted": 39712655,
+      "checkout_mb": 39.71,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-475cffd1d64c690cdad16ede4d5e81985738ceb4/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-475cffd1d64c690cdad16ede4d5e81985738ceb4/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-475cffd1d64c690cdad16ede4d5e81985738ceb4/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-475cffd1d64c690cdad16ede4d5e81985738ceb4/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24678.46,
+      "total_prod_files": 4945,
+      "node_wall_ms": 27203.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "4884a87e022056eda10534c13d74e49b8cdda632",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3765.0,
+      "extract_ms": 5719.0,
+      "files_extracted": 6521,
+      "bytes_extracted": 39722422,
+      "checkout_mb": 39.72,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-4884a87e022056eda10534c13d74e49b8cdda632/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4884a87e022056eda10534c13d74e49b8cdda632/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4884a87e022056eda10534c13d74e49b8cdda632/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4884a87e022056eda10534c13d74e49b8cdda632/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24690.03,
+      "total_prod_files": 4972,
+      "node_wall_ms": 26390.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "4b45b6c8e4d7c9701a332e80d3b1c84209dc36e2",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3000.0,
+      "extract_ms": 4469.0,
+      "files_extracted": 6074,
+      "bytes_extracted": 36496268,
+      "checkout_mb": 36.5,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-4b45b6c8e4d7c9701a332e80d3b1c84209dc36e2/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4b45b6c8e4d7c9701a332e80d3b1c84209dc36e2/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4b45b6c8e4d7c9701a332e80d3b1c84209dc36e2/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-4b45b6c8e4d7c9701a332e80d3b1c84209dc36e2/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22515.24,
+      "total_prod_files": 4615,
+      "node_wall_ms": 24453.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "53d8646f799de7f92ab9defe9dc56c6125448102",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 6359.0,
+      "files_extracted": 6173,
+      "bytes_extracted": 36832425,
+      "checkout_mb": 36.83,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-53d8646f799de7f92ab9defe9dc56c6125448102/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-53d8646f799de7f92ab9defe9dc56c6125448102/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-53d8646f799de7f92ab9defe9dc56c6125448102/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-53d8646f799de7f92ab9defe9dc56c6125448102/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23381.9,
+      "total_prod_files": 4690,
+      "node_wall_ms": 24937.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5573a54d409bb98b5c5acdb308310bed02d392c2",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3000.0,
+      "extract_ms": 4531.0,
+      "files_extracted": 6155,
+      "bytes_extracted": 37013645,
+      "checkout_mb": 37.01,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5573a54d409bb98b5c5acdb308310bed02d392c2/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5573a54d409bb98b5c5acdb308310bed02d392c2/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5573a54d409bb98b5c5acdb308310bed02d392c2/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5573a54d409bb98b5c5acdb308310bed02d392c2/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23095.13,
+      "total_prod_files": 4676,
+      "node_wall_ms": 25859.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "55bcbd8d172b689811fae17cde2f09218dd74e9c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3094.0,
+      "extract_ms": 5141.0,
+      "files_extracted": 6650,
+      "bytes_extracted": 41769159,
+      "checkout_mb": 41.77,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-55bcbd8d172b689811fae17cde2f09218dd74e9c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-55bcbd8d172b689811fae17cde2f09218dd74e9c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-55bcbd8d172b689811fae17cde2f09218dd74e9c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-55bcbd8d172b689811fae17cde2f09218dd74e9c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25880.06,
+      "total_prod_files": 5085,
+      "node_wall_ms": 27594.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "571ab44e8a8936014c22e7eebe4948d9611fd7ce",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3015.0,
+      "extract_ms": 4844.0,
+      "files_extracted": 6067,
+      "bytes_extracted": 36405836,
+      "checkout_mb": 36.41,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-571ab44e8a8936014c22e7eebe4948d9611fd7ce/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-571ab44e8a8936014c22e7eebe4948d9611fd7ce/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-571ab44e8a8936014c22e7eebe4948d9611fd7ce/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-571ab44e8a8936014c22e7eebe4948d9611fd7ce/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22824.75,
+      "total_prod_files": 4608,
+      "node_wall_ms": 24297.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5a68f024987e6d16c2626a31bf653a2edddea579",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3140.0,
+      "extract_ms": 4578.0,
+      "files_extracted": 6172,
+      "bytes_extracted": 36816398,
+      "checkout_mb": 36.82,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5a68f024987e6d16c2626a31bf653a2edddea579/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a68f024987e6d16c2626a31bf653a2edddea579/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a68f024987e6d16c2626a31bf653a2edddea579/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a68f024987e6d16c2626a31bf653a2edddea579/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22844.28,
+      "total_prod_files": 4689,
+      "node_wall_ms": 25454.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5a8e8f80bb82a867eab7e4d9d099f21d0a976d22",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3046.0,
+      "extract_ms": 5641.0,
+      "files_extracted": 6460,
+      "bytes_extracted": 39341770,
+      "checkout_mb": 39.34,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5a8e8f80bb82a867eab7e4d9d099f21d0a976d22/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a8e8f80bb82a867eab7e4d9d099f21d0a976d22/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a8e8f80bb82a867eab7e4d9d099f21d0a976d22/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5a8e8f80bb82a867eab7e4d9d099f21d0a976d22/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23906.86,
+      "total_prod_files": 4913,
+      "node_wall_ms": 25437.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3156.0,
+      "extract_ms": 5641.0,
+      "files_extracted": 6644,
+      "bytes_extracted": 41536291,
+      "checkout_mb": 41.54,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d36a8266c7d5d1994d7a7eeb4016f80d9cb0401/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25193.77,
+      "total_prod_files": 5080,
+      "node_wall_ms": 26937.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5d9cf79baf07fc4aed7ad1b06990532a65378155",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 4391.0,
+      "files_extracted": 6141,
+      "bytes_extracted": 36885792,
+      "checkout_mb": 36.89,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5d9cf79baf07fc4aed7ad1b06990532a65378155/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d9cf79baf07fc4aed7ad1b06990532a65378155/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d9cf79baf07fc4aed7ad1b06990532a65378155/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5d9cf79baf07fc4aed7ad1b06990532a65378155/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22804.86,
+      "total_prod_files": 4663,
+      "node_wall_ms": 24422.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "5eb6a2b33d70b9889e1cafa12594ad6f80773d3a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 5156.0,
+      "files_extracted": 6634,
+      "bytes_extracted": 41595557,
+      "checkout_mb": 41.6,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-5eb6a2b33d70b9889e1cafa12594ad6f80773d3a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5eb6a2b33d70b9889e1cafa12594ad6f80773d3a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5eb6a2b33d70b9889e1cafa12594ad6f80773d3a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-5eb6a2b33d70b9889e1cafa12594ad6f80773d3a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25291.85,
+      "total_prod_files": 5067,
+      "node_wall_ms": 27360.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "60a7bd89860e504c0c33b02c78edcac87f6d1b5a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3359.0,
+      "extract_ms": 5266.0,
+      "files_extracted": 6651,
+      "bytes_extracted": 41630797,
+      "checkout_mb": 41.63,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-60a7bd89860e504c0c33b02c78edcac87f6d1b5a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-60a7bd89860e504c0c33b02c78edcac87f6d1b5a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-60a7bd89860e504c0c33b02c78edcac87f6d1b5a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-60a7bd89860e504c0c33b02c78edcac87f6d1b5a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25700.25,
+      "total_prod_files": 5086,
+      "node_wall_ms": 27500.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "652c68ffeebd510a6f59e1b56b3e007d07683ad8",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3235.0,
+      "extract_ms": 4875.0,
+      "files_extracted": 6590,
+      "bytes_extracted": 40230128,
+      "checkout_mb": 40.23,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-652c68ffeebd510a6f59e1b56b3e007d07683ad8/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-652c68ffeebd510a6f59e1b56b3e007d07683ad8/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-652c68ffeebd510a6f59e1b56b3e007d07683ad8/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-652c68ffeebd510a6f59e1b56b3e007d07683ad8/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24940.13,
+      "total_prod_files": 5025,
+      "node_wall_ms": 26750.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "6c86495bcee22eac19d7fb040b2988b830707cbd",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 4047.0,
+      "files_extracted": 6659,
+      "bytes_extracted": 41770335,
+      "checkout_mb": 41.77,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-6c86495bcee22eac19d7fb040b2988b830707cbd/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-6c86495bcee22eac19d7fb040b2988b830707cbd/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-6c86495bcee22eac19d7fb040b2988b830707cbd/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-6c86495bcee22eac19d7fb040b2988b830707cbd/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25494.16,
+      "total_prod_files": 5094,
+      "node_wall_ms": 28188.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "7272e1963ffdf39c1d4fe225d5425a45dd095d11",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3015.0,
+      "extract_ms": 4860.0,
+      "files_extracted": 6469,
+      "bytes_extracted": 39375598,
+      "checkout_mb": 39.38,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-7272e1963ffdf39c1d4fe225d5425a45dd095d11/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7272e1963ffdf39c1d4fe225d5425a45dd095d11/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7272e1963ffdf39c1d4fe225d5425a45dd095d11/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7272e1963ffdf39c1d4fe225d5425a45dd095d11/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24449.81,
+      "total_prod_files": 4922,
+      "node_wall_ms": 26250.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "7991111af12056ec9a856f35935d273526338c1f",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 4985.0,
+      "files_extracted": 6104,
+      "bytes_extracted": 36634146,
+      "checkout_mb": 36.63,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-7991111af12056ec9a856f35935d273526338c1f/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7991111af12056ec9a856f35935d273526338c1f/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7991111af12056ec9a856f35935d273526338c1f/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7991111af12056ec9a856f35935d273526338c1f/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23095.31,
+      "total_prod_files": 4642,
+      "node_wall_ms": 27313.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "7f9e4524d6b23424cf44fbe1bf1f4e70f6bb066e",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 7859.0,
+      "files_extracted": 6407,
+      "bytes_extracted": 38690621,
+      "checkout_mb": 38.69,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-7f9e4524d6b23424cf44fbe1bf1f4e70f6bb066e/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7f9e4524d6b23424cf44fbe1bf1f4e70f6bb066e/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7f9e4524d6b23424cf44fbe1bf1f4e70f6bb066e/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7f9e4524d6b23424cf44fbe1bf1f4e70f6bb066e/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23377.65,
+      "total_prod_files": 4865,
+      "node_wall_ms": 24954.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "7fa1a93c6c8109010a6ff3f604fda83b604e0e97",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3562.0,
+      "extract_ms": 4641.0,
+      "files_extracted": 6183,
+      "bytes_extracted": 36980947,
+      "checkout_mb": 36.98,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-7fa1a93c6c8109010a6ff3f604fda83b604e0e97/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7fa1a93c6c8109010a6ff3f604fda83b604e0e97/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7fa1a93c6c8109010a6ff3f604fda83b604e0e97/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-7fa1a93c6c8109010a6ff3f604fda83b604e0e97/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24112.7,
+      "total_prod_files": 4700,
+      "node_wall_ms": 25703.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "838e432e3e5519c5383d12018e6c78f8ec7833c1",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2968.0,
+      "extract_ms": 5094.0,
+      "files_extracted": 6046,
+      "bytes_extracted": 36101056,
+      "checkout_mb": 36.1,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-838e432e3e5519c5383d12018e6c78f8ec7833c1/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-838e432e3e5519c5383d12018e6c78f8ec7833c1/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-838e432e3e5519c5383d12018e6c78f8ec7833c1/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-838e432e3e5519c5383d12018e6c78f8ec7833c1/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23036.37,
+      "total_prod_files": 4589,
+      "node_wall_ms": 24532.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "84322a29ce9b0940335f8ab3d60e55192bef1e50",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3421.0,
+      "extract_ms": 5797.0,
+      "files_extracted": 6141,
+      "bytes_extracted": 36873308,
+      "checkout_mb": 36.87,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-84322a29ce9b0940335f8ab3d60e55192bef1e50/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84322a29ce9b0940335f8ab3d60e55192bef1e50/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84322a29ce9b0940335f8ab3d60e55192bef1e50/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84322a29ce9b0940335f8ab3d60e55192bef1e50/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23568.6,
+      "total_prod_files": 4663,
+      "node_wall_ms": 24921.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "84609b3205905097d7d3038d32e6101f012c0619",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3079.0,
+      "extract_ms": 5625.0,
+      "files_extracted": 6397,
+      "bytes_extracted": 38592007,
+      "checkout_mb": 38.59,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-84609b3205905097d7d3038d32e6101f012c0619/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84609b3205905097d7d3038d32e6101f012c0619/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84609b3205905097d7d3038d32e6101f012c0619/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84609b3205905097d7d3038d32e6101f012c0619/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24396.09,
+      "total_prod_files": 4855,
+      "node_wall_ms": 26469.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "84633905273fc916e3d17883810d9969c03f73c2",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 5375.0,
+      "files_extracted": 6144,
+      "bytes_extracted": 36951754,
+      "checkout_mb": 36.95,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-84633905273fc916e3d17883810d9969c03f73c2/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84633905273fc916e3d17883810d9969c03f73c2/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84633905273fc916e3d17883810d9969c03f73c2/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-84633905273fc916e3d17883810d9969c03f73c2/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23119.07,
+      "total_prod_files": 4666,
+      "node_wall_ms": 24641.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "859a87d873ce7152af73ab851653b4e1c3ffea4c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 5282.0,
+      "files_extracted": 6612,
+      "bytes_extracted": 40955637,
+      "checkout_mb": 40.96,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-859a87d873ce7152af73ab851653b4e1c3ffea4c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-859a87d873ce7152af73ab851653b4e1c3ffea4c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-859a87d873ce7152af73ab851653b4e1c3ffea4c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-859a87d873ce7152af73ab851653b4e1c3ffea4c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25207.36,
+      "total_prod_files": 5045,
+      "node_wall_ms": 28078.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "884b4c27f506b3c29d58509fc83a35c30ea10d94",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3797.0,
+      "extract_ms": 5766.0,
+      "files_extracted": 6619,
+      "bytes_extracted": 41342406,
+      "checkout_mb": 41.34,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-884b4c27f506b3c29d58509fc83a35c30ea10d94/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-884b4c27f506b3c29d58509fc83a35c30ea10d94/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-884b4c27f506b3c29d58509fc83a35c30ea10d94/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-884b4c27f506b3c29d58509fc83a35c30ea10d94/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25479.48,
+      "total_prod_files": 5052,
+      "node_wall_ms": 27782.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "8954f255bbf5f4ee997fd6de62cb50fc9b5dd697",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 5140.0,
+      "files_extracted": 6395,
+      "bytes_extracted": 38530587,
+      "checkout_mb": 38.53,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-8954f255bbf5f4ee997fd6de62cb50fc9b5dd697/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-8954f255bbf5f4ee997fd6de62cb50fc9b5dd697/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-8954f255bbf5f4ee997fd6de62cb50fc9b5dd697/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-8954f255bbf5f4ee997fd6de62cb50fc9b5dd697/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24112.14,
+      "total_prod_files": 4853,
+      "node_wall_ms": 26094.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "89fc144dedc737a79929231438f035b1d4a993c9",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3031.0,
+      "extract_ms": 4890.0,
+      "files_extracted": 6423,
+      "bytes_extracted": 38824964,
+      "checkout_mb": 38.83,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-89fc144dedc737a79929231438f035b1d4a993c9/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-89fc144dedc737a79929231438f035b1d4a993c9/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-89fc144dedc737a79929231438f035b1d4a993c9/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-89fc144dedc737a79929231438f035b1d4a993c9/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24275.9,
+      "total_prod_files": 4881,
+      "node_wall_ms": 26125.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "927c903f3cd25c817c21738328b53991c035b415",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3110.0,
+      "extract_ms": 4718.0,
+      "files_extracted": 6174,
+      "bytes_extracted": 36846431,
+      "checkout_mb": 36.85,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-927c903f3cd25c817c21738328b53991c035b415/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-927c903f3cd25c817c21738328b53991c035b415/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-927c903f3cd25c817c21738328b53991c035b415/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-927c903f3cd25c817c21738328b53991c035b415/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23382.79,
+      "total_prod_files": 4692,
+      "node_wall_ms": 25172.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "93cedc82f29076c824d476354527af1150888e4f",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3219.0,
+      "extract_ms": 5141.0,
+      "files_extracted": 6631,
+      "bytes_extracted": 41540677,
+      "checkout_mb": 41.54,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-93cedc82f29076c824d476354527af1150888e4f/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-93cedc82f29076c824d476354527af1150888e4f/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-93cedc82f29076c824d476354527af1150888e4f/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-93cedc82f29076c824d476354527af1150888e4f/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25473.32,
+      "total_prod_files": 5064,
+      "node_wall_ms": 27422.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "96e7ff5e9ff6362d9a886545869ce4496ca4b0fb",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3235.0,
+      "extract_ms": 5390.0,
+      "files_extracted": 6590,
+      "bytes_extracted": 40217017,
+      "checkout_mb": 40.22,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-96e7ff5e9ff6362d9a886545869ce4496ca4b0fb/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-96e7ff5e9ff6362d9a886545869ce4496ca4b0fb/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-96e7ff5e9ff6362d9a886545869ce4496ca4b0fb/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-96e7ff5e9ff6362d9a886545869ce4496ca4b0fb/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25216.59,
+      "total_prod_files": 5025,
+      "node_wall_ms": 26797.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "98f6ada0e2058d67d91fb6c16482411ec2ca0967",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 4765.0,
+      "files_extracted": 6696,
+      "bytes_extracted": 42451115,
+      "checkout_mb": 42.45,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-98f6ada0e2058d67d91fb6c16482411ec2ca0967/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-98f6ada0e2058d67d91fb6c16482411ec2ca0967/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-98f6ada0e2058d67d91fb6c16482411ec2ca0967/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-98f6ada0e2058d67d91fb6c16482411ec2ca0967/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26521.8,
+      "total_prod_files": 5115,
+      "node_wall_ms": 28125.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "9a6e2df3a8f01ea761529bec48e5a8dc0ea9575b",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3672.0,
+      "extract_ms": 4797.0,
+      "files_extracted": 6547,
+      "bytes_extracted": 39848225,
+      "checkout_mb": 39.85,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-9a6e2df3a8f01ea761529bec48e5a8dc0ea9575b/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-9a6e2df3a8f01ea761529bec48e5a8dc0ea9575b/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-9a6e2df3a8f01ea761529bec48e5a8dc0ea9575b/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-9a6e2df3a8f01ea761529bec48e5a8dc0ea9575b/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24989.55,
+      "total_prod_files": 4996,
+      "node_wall_ms": 26859.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 10047.0,
+      "extract_ms": 4735.0,
+      "files_extracted": 6258,
+      "bytes_extracted": 37454547,
+      "checkout_mb": 37.45,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23353.33,
+      "total_prod_files": 4766,
+      "node_wall_ms": 25437.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "a7038adbd02c916315b16939b835f021c2ee8880",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3032.0,
+      "extract_ms": 4265.0,
+      "files_extracted": 6075,
+      "bytes_extracted": 36512316,
+      "checkout_mb": 36.51,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-a7038adbd02c916315b16939b835f021c2ee8880/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a7038adbd02c916315b16939b835f021c2ee8880/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a7038adbd02c916315b16939b835f021c2ee8880/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a7038adbd02c916315b16939b835f021c2ee8880/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22566.74,
+      "total_prod_files": 4616,
+      "node_wall_ms": 24140.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "a708f39ce67af174df90c5b5e50ad1976cec7cb8",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3203.0,
+      "extract_ms": 4047.0,
+      "files_extracted": 6452,
+      "bytes_extracted": 39295810,
+      "checkout_mb": 39.3,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-a708f39ce67af174df90c5b5e50ad1976cec7cb8/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a708f39ce67af174df90c5b5e50ad1976cec7cb8/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a708f39ce67af174df90c5b5e50ad1976cec7cb8/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a708f39ce67af174df90c5b5e50ad1976cec7cb8/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 29432.76,
+      "total_prod_files": 4905,
+      "node_wall_ms": 32032.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "a754b82dac511475b6276039471ccd17cc64aeb8",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3235.0,
+      "extract_ms": 3953.0,
+      "files_extracted": 6539,
+      "bytes_extracted": 39801323,
+      "checkout_mb": 39.8,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-a754b82dac511475b6276039471ccd17cc64aeb8/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a754b82dac511475b6276039471ccd17cc64aeb8/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a754b82dac511475b6276039471ccd17cc64aeb8/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-a754b82dac511475b6276039471ccd17cc64aeb8/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24683.67,
+      "total_prod_files": 4990,
+      "node_wall_ms": 26203.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3109.0,
+      "extract_ms": 4813.0,
+      "files_extracted": 6455,
+      "bytes_extracted": 39305309,
+      "checkout_mb": 39.31,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24450.22,
+      "total_prod_files": 4908,
+      "node_wall_ms": 25937.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "b1d6b35e146aea83b171c1b921178bbaae2795ed",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 4156.0,
+      "files_extracted": 6136,
+      "bytes_extracted": 36843521,
+      "checkout_mb": 36.84,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-b1d6b35e146aea83b171c1b921178bbaae2795ed/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1d6b35e146aea83b171c1b921178bbaae2795ed/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1d6b35e146aea83b171c1b921178bbaae2795ed/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b1d6b35e146aea83b171c1b921178bbaae2795ed/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22827.61,
+      "total_prod_files": 4658,
+      "node_wall_ms": 24610.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "b79088306513d5ed76d31ac40ab3c15f858946ea",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3110.0,
+      "extract_ms": 5375.0,
+      "files_extracted": 6403,
+      "bytes_extracted": 38658170,
+      "checkout_mb": 38.66,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-b79088306513d5ed76d31ac40ab3c15f858946ea/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b79088306513d5ed76d31ac40ab3c15f858946ea/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b79088306513d5ed76d31ac40ab3c15f858946ea/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b79088306513d5ed76d31ac40ab3c15f858946ea/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24388.56,
+      "total_prod_files": 4861,
+      "node_wall_ms": 25953.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "b7da588e883e12b8ac3bb8a486e654e30fc1c6c8",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3297.0,
+      "extract_ms": 8500.0,
+      "files_extracted": 6403,
+      "bytes_extracted": 38659581,
+      "checkout_mb": 38.66,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-b7da588e883e12b8ac3bb8a486e654e30fc1c6c8/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b7da588e883e12b8ac3bb8a486e654e30fc1c6c8/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b7da588e883e12b8ac3bb8a486e654e30fc1c6c8/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b7da588e883e12b8ac3bb8a486e654e30fc1c6c8/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24426.28,
+      "total_prod_files": 4861,
+      "node_wall_ms": 26000.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "b93a0e34d9b9b99d41103782b7e7aeabf47517e3",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3079.0,
+      "extract_ms": 6578.0,
+      "files_extracted": 6148,
+      "bytes_extracted": 36975852,
+      "checkout_mb": 36.98,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-b93a0e34d9b9b99d41103782b7e7aeabf47517e3/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b93a0e34d9b9b99d41103782b7e7aeabf47517e3/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b93a0e34d9b9b99d41103782b7e7aeabf47517e3/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-b93a0e34d9b9b99d41103782b7e7aeabf47517e3/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23365.7,
+      "total_prod_files": 4669,
+      "node_wall_ms": 24953.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "bb64b99b78a579cb2f6178011a4cf9366e634438",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3187.0,
+      "extract_ms": 10813.0,
+      "files_extracted": 6422,
+      "bytes_extracted": 38819898,
+      "checkout_mb": 38.82,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-bb64b99b78a579cb2f6178011a4cf9366e634438/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bb64b99b78a579cb2f6178011a4cf9366e634438/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bb64b99b78a579cb2f6178011a4cf9366e634438/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bb64b99b78a579cb2f6178011a4cf9366e634438/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24647.86,
+      "total_prod_files": 4880,
+      "node_wall_ms": 26328.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "bc04941bf811d1ea2c79fb7fc20457ed2c7e3410",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3062.0,
+      "extract_ms": 10703.0,
+      "files_extracted": 6437,
+      "bytes_extracted": 39125019,
+      "checkout_mb": 39.13,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-bc04941bf811d1ea2c79fb7fc20457ed2c7e3410/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bc04941bf811d1ea2c79fb7fc20457ed2c7e3410/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bc04941bf811d1ea2c79fb7fc20457ed2c7e3410/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bc04941bf811d1ea2c79fb7fc20457ed2c7e3410/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24415.84,
+      "total_prod_files": 4891,
+      "node_wall_ms": 26438.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "bd366ca2aeffa869b7dbc0b0aa01caea75e6dc31",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3203.0,
+      "extract_ms": 7219.0,
+      "files_extracted": 6644,
+      "bytes_extracted": 41664935,
+      "checkout_mb": 41.66,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-bd366ca2aeffa869b7dbc0b0aa01caea75e6dc31/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bd366ca2aeffa869b7dbc0b0aa01caea75e6dc31/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bd366ca2aeffa869b7dbc0b0aa01caea75e6dc31/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bd366ca2aeffa869b7dbc0b0aa01caea75e6dc31/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26514.01,
+      "total_prod_files": 5079,
+      "node_wall_ms": 28282.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "bef6f7584280f1cc80e5e2d80b7ad073a93d26ec",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3015.0,
+      "extract_ms": 8016.0,
+      "files_extracted": 6415,
+      "bytes_extracted": 38872169,
+      "checkout_mb": 38.87,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-bef6f7584280f1cc80e5e2d80b7ad073a93d26ec/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bef6f7584280f1cc80e5e2d80b7ad073a93d26ec/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bef6f7584280f1cc80e5e2d80b7ad073a93d26ec/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bef6f7584280f1cc80e5e2d80b7ad073a93d26ec/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24437.47,
+      "total_prod_files": 4873,
+      "node_wall_ms": 26015.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "bf47c719719d0e190a99fa2e7f959d5bbb7caf8a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3109.0,
+      "extract_ms": 8953.0,
+      "files_extracted": 6644,
+      "bytes_extracted": 41534830,
+      "checkout_mb": 41.53,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-bf47c719719d0e190a99fa2e7f959d5bbb7caf8a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bf47c719719d0e190a99fa2e7f959d5bbb7caf8a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bf47c719719d0e190a99fa2e7f959d5bbb7caf8a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-bf47c719719d0e190a99fa2e7f959d5bbb7caf8a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26306.71,
+      "total_prod_files": 5080,
+      "node_wall_ms": 27984.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "c448e614c60cc97c6194c62052363f4f501e0953",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3344.0,
+      "extract_ms": 9031.0,
+      "files_extracted": 6414,
+      "bytes_extracted": 38752345,
+      "checkout_mb": 38.75,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-c448e614c60cc97c6194c62052363f4f501e0953/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c448e614c60cc97c6194c62052363f4f501e0953/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c448e614c60cc97c6194c62052363f4f501e0953/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c448e614c60cc97c6194c62052363f4f501e0953/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24702.08,
+      "total_prod_files": 4872,
+      "node_wall_ms": 26375.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "c84b91b7603e488f7171fdff8f08368ef3d6b856",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 14188.0,
+      "files_extracted": 6067,
+      "bytes_extracted": 36399953,
+      "checkout_mb": 36.4,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-c84b91b7603e488f7171fdff8f08368ef3d6b856/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c84b91b7603e488f7171fdff8f08368ef3d6b856/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c84b91b7603e488f7171fdff8f08368ef3d6b856/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-c84b91b7603e488f7171fdff8f08368ef3d6b856/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23084.73,
+      "total_prod_files": 4608,
+      "node_wall_ms": 25516.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "ce69e34bd646558bb44ea92cecfd98b345a0b3e0",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3203.0,
+      "extract_ms": 10453.0,
+      "files_extracted": 6631,
+      "bytes_extracted": 41527974,
+      "checkout_mb": 41.53,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-ce69e34bd646558bb44ea92cecfd98b345a0b3e0/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ce69e34bd646558bb44ea92cecfd98b345a0b3e0/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ce69e34bd646558bb44ea92cecfd98b345a0b3e0/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ce69e34bd646558bb44ea92cecfd98b345a0b3e0/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25185.7,
+      "total_prod_files": 5064,
+      "node_wall_ms": 26953.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d26b2424437dabeeca94d7900b37d2df4410da0c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3187.0,
+      "extract_ms": 8579.0,
+      "files_extracted": 6068,
+      "bytes_extracted": 36160559,
+      "checkout_mb": 36.16,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d26b2424437dabeeca94d7900b37d2df4410da0c/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d26b2424437dabeeca94d7900b37d2df4410da0c/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d26b2424437dabeeca94d7900b37d2df4410da0c/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d26b2424437dabeeca94d7900b37d2df4410da0c/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22313.84,
+      "total_prod_files": 4610,
+      "node_wall_ms": 23812.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d4df5e1b0b1c643fe0fc521add0236764ec8e92a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3734.0,
+      "extract_ms": 14297.0,
+      "files_extracted": 6065,
+      "bytes_extracted": 36165752,
+      "checkout_mb": 36.17,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d4df5e1b0b1c643fe0fc521add0236764ec8e92a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d4df5e1b0b1c643fe0fc521add0236764ec8e92a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d4df5e1b0b1c643fe0fc521add0236764ec8e92a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d4df5e1b0b1c643fe0fc521add0236764ec8e92a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22833.11,
+      "total_prod_files": 4607,
+      "node_wall_ms": 24312.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d559cb02da30f74debbb1fc3a46de0df134d2d80",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3219.0,
+      "extract_ms": 9047.0,
+      "files_extracted": 6646,
+      "bytes_extracted": 41563829,
+      "checkout_mb": 41.56,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d559cb02da30f74debbb1fc3a46de0df134d2d80/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d559cb02da30f74debbb1fc3a46de0df134d2d80/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d559cb02da30f74debbb1fc3a46de0df134d2d80/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d559cb02da30f74debbb1fc3a46de0df134d2d80/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26301.62,
+      "total_prod_files": 5081,
+      "node_wall_ms": 28281.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d687febce5868545f99974d2499a91f81a32fef5",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3047.0,
+      "extract_ms": 11172.0,
+      "files_extracted": 6656,
+      "bytes_extracted": 41847185,
+      "checkout_mb": 41.85,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d687febce5868545f99974d2499a91f81a32fef5/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d687febce5868545f99974d2499a91f81a32fef5/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d687febce5868545f99974d2499a91f81a32fef5/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d687febce5868545f99974d2499a91f81a32fef5/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26232.06,
+      "total_prod_files": 5090,
+      "node_wall_ms": 28828.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d746f28949c009251a8741ba03d156964050717f",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3250.0,
+      "extract_ms": 8875.0,
+      "files_extracted": 6417,
+      "bytes_extracted": 38786669,
+      "checkout_mb": 38.79,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d746f28949c009251a8741ba03d156964050717f/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d746f28949c009251a8741ba03d156964050717f/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d746f28949c009251a8741ba03d156964050717f/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d746f28949c009251a8741ba03d156964050717f/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24643.21,
+      "total_prod_files": 4875,
+      "node_wall_ms": 26609.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d79be3ed39b76d3e34431873eec16f6dd354ab17",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3547.0,
+      "extract_ms": 8531.0,
+      "files_extracted": 6469,
+      "bytes_extracted": 39419688,
+      "checkout_mb": 39.42,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d79be3ed39b76d3e34431873eec16f6dd354ab17/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d79be3ed39b76d3e34431873eec16f6dd354ab17/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d79be3ed39b76d3e34431873eec16f6dd354ab17/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d79be3ed39b76d3e34431873eec16f6dd354ab17/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24898.89,
+      "total_prod_files": 4922,
+      "node_wall_ms": 26563.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "d87bd29c4f8dfcdf3f4a4eb8340e6770a2416fe3",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3219.0,
+      "extract_ms": 8062.0,
+      "files_extracted": 6067,
+      "bytes_extracted": 36412464,
+      "checkout_mb": 36.41,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-d87bd29c4f8dfcdf3f4a4eb8340e6770a2416fe3/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d87bd29c4f8dfcdf3f4a4eb8340e6770a2416fe3/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d87bd29c4f8dfcdf3f4a4eb8340e6770a2416fe3/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-d87bd29c4f8dfcdf3f4a4eb8340e6770a2416fe3/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 22829.76,
+      "total_prod_files": 4608,
+      "node_wall_ms": 24609.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "dab48b7482295956973879d15bfd4d3bb0718772",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3078.0,
+      "extract_ms": 9047.0,
+      "files_extracted": 6540,
+      "bytes_extracted": 39805239,
+      "checkout_mb": 39.81,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-dab48b7482295956973879d15bfd4d3bb0718772/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-dab48b7482295956973879d15bfd4d3bb0718772/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-dab48b7482295956973879d15bfd4d3bb0718772/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-dab48b7482295956973879d15bfd4d3bb0718772/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25186.38,
+      "total_prod_files": 4991,
+      "node_wall_ms": 26922.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "de32fe83a2e4a20887972c69a0693b94eb25a88b",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3750.0,
+      "extract_ms": 9406.0,
+      "files_extracted": 6458,
+      "bytes_extracted": 39323952,
+      "checkout_mb": 39.32,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-de32fe83a2e4a20887972c69a0693b94eb25a88b/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-de32fe83a2e4a20887972c69a0693b94eb25a88b/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-de32fe83a2e4a20887972c69a0693b94eb25a88b/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-de32fe83a2e4a20887972c69a0693b94eb25a88b/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24955.37,
+      "total_prod_files": 4911,
+      "node_wall_ms": 26500.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "e02f67ef2d03d48128e7a118bf75f0418e24e8ac",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3015.0,
+      "extract_ms": 9219.0,
+      "files_extracted": 6137,
+      "bytes_extracted": 36868064,
+      "checkout_mb": 36.87,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-e02f67ef2d03d48128e7a118bf75f0418e24e8ac/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e02f67ef2d03d48128e7a118bf75f0418e24e8ac/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e02f67ef2d03d48128e7a118bf75f0418e24e8ac/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e02f67ef2d03d48128e7a118bf75f0418e24e8ac/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23319.96,
+      "total_prod_files": 4659,
+      "node_wall_ms": 25156.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "e39e727ded673e74016b5d3658d23cbe20234d11",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3719.0,
+      "extract_ms": 9187.0,
+      "files_extracted": 6395,
+      "bytes_extracted": 38554704,
+      "checkout_mb": 38.55,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-e39e727ded673e74016b5d3658d23cbe20234d11/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e39e727ded673e74016b5d3658d23cbe20234d11/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e39e727ded673e74016b5d3658d23cbe20234d11/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e39e727ded673e74016b5d3658d23cbe20234d11/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24159.45,
+      "total_prod_files": 4853,
+      "node_wall_ms": 26125.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "e3a4cee081cf60650b8824f0646383b79cb110e7",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 10140.0,
+      "extract_ms": 10797.0,
+      "files_extracted": 6640,
+      "bytes_extracted": 41648310,
+      "checkout_mb": 41.65,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-e3a4cee081cf60650b8824f0646383b79cb110e7/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e3a4cee081cf60650b8824f0646383b79cb110e7/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e3a4cee081cf60650b8824f0646383b79cb110e7/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e3a4cee081cf60650b8824f0646383b79cb110e7/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 26022.67,
+      "total_prod_files": 5075,
+      "node_wall_ms": 28672.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "e4430f22c8e3d29ce5d9d0263fba57121938d06d",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3109.0,
+      "extract_ms": 12969.0,
+      "files_extracted": 6449,
+      "bytes_extracted": 39250640,
+      "checkout_mb": 39.25,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-e4430f22c8e3d29ce5d9d0263fba57121938d06d/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e4430f22c8e3d29ce5d9d0263fba57121938d06d/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e4430f22c8e3d29ce5d9d0263fba57121938d06d/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e4430f22c8e3d29ce5d9d0263fba57121938d06d/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24951.23,
+      "total_prod_files": 4902,
+      "node_wall_ms": 28031.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "e6588aa4e793b7f56f4cadbfa155b581e0efc59a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2985.0,
+      "extract_ms": 6281.0,
+      "files_extracted": 6067,
+      "bytes_extracted": 36395800,
+      "checkout_mb": 36.4,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-e6588aa4e793b7f56f4cadbfa155b581e0efc59a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e6588aa4e793b7f56f4cadbfa155b581e0efc59a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e6588aa4e793b7f56f4cadbfa155b581e0efc59a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-e6588aa4e793b7f56f4cadbfa155b581e0efc59a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23912.86,
+      "total_prod_files": 4608,
+      "node_wall_ms": 25421.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "eb16c7260e573ec513d84cb586d96bdf508f3173",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3641.0,
+      "extract_ms": 11921.0,
+      "files_extracted": 6069,
+      "bytes_extracted": 36430054,
+      "checkout_mb": 36.43,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-eb16c7260e573ec513d84cb586d96bdf508f3173/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-eb16c7260e573ec513d84cb586d96bdf508f3173/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-eb16c7260e573ec513d84cb586d96bdf508f3173/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-eb16c7260e573ec513d84cb586d96bdf508f3173/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23396,
+      "total_prod_files": 4610,
+      "node_wall_ms": 24828.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "ec5aa2161d8015a3fe57dcbbfe14200cd18f0a16",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 10031.0,
+      "extract_ms": 9844.0,
+      "files_extracted": 6263,
+      "bytes_extracted": 37534088,
+      "checkout_mb": 37.53,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-ec5aa2161d8015a3fe57dcbbfe14200cd18f0a16/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ec5aa2161d8015a3fe57dcbbfe14200cd18f0a16/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ec5aa2161d8015a3fe57dcbbfe14200cd18f0a16/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ec5aa2161d8015a3fe57dcbbfe14200cd18f0a16/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24160.45,
+      "total_prod_files": 4771,
+      "node_wall_ms": 26406.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "ece18207cbb64dd89014e279ac636a6c9829828e",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2922.0,
+      "extract_ms": 7562.0,
+      "files_extracted": 6397,
+      "bytes_extracted": 38571158,
+      "checkout_mb": 38.57,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-ece18207cbb64dd89014e279ac636a6c9829828e/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ece18207cbb64dd89014e279ac636a6c9829828e/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ece18207cbb64dd89014e279ac636a6c9829828e/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ece18207cbb64dd89014e279ac636a6c9829828e/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24687.49,
+      "total_prod_files": 4855,
+      "node_wall_ms": 26656.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "ede9fac75807fe5810df66280a60e7068cc97e4a",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2938.0,
+      "extract_ms": 11390.0,
+      "files_extracted": 6407,
+      "bytes_extracted": 38686910,
+      "checkout_mb": 38.69,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-ede9fac75807fe5810df66280a60e7068cc97e4a/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ede9fac75807fe5810df66280a60e7068cc97e4a/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ede9fac75807fe5810df66280a60e7068cc97e4a/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-ede9fac75807fe5810df66280a60e7068cc97e4a/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24682.79,
+      "total_prod_files": 4865,
+      "node_wall_ms": 26500.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "f0adf3b9b7a19cdee05368ff0c0c2d087f011180",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3000.0,
+      "extract_ms": 8610.0,
+      "files_extracted": 6137,
+      "bytes_extracted": 36868764,
+      "checkout_mb": 36.87,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-f0adf3b9b7a19cdee05368ff0c0c2d087f011180/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f0adf3b9b7a19cdee05368ff0c0c2d087f011180/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f0adf3b9b7a19cdee05368ff0c0c2d087f011180/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f0adf3b9b7a19cdee05368ff0c0c2d087f011180/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 24172.09,
+      "total_prod_files": 4659,
+      "node_wall_ms": 25671.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "f2051eb8a7febdaaa43bd33bf5a6108c5f428e59",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3016.0,
+      "extract_ms": 12703.0,
+      "files_extracted": 6209,
+      "bytes_extracted": 37277223,
+      "checkout_mb": 37.28,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-f2051eb8a7febdaaa43bd33bf5a6108c5f428e59/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f2051eb8a7febdaaa43bd33bf5a6108c5f428e59/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f2051eb8a7febdaaa43bd33bf5a6108c5f428e59/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f2051eb8a7febdaaa43bd33bf5a6108c5f428e59/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23930.13,
+      "total_prod_files": 4726,
+      "node_wall_ms": 25484.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "f387d024fc75569d2a4a338bfda76cc2f328f627",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3094.0,
+      "extract_ms": 7875.0,
+      "files_extracted": 6643,
+      "bytes_extracted": 41734661,
+      "checkout_mb": 41.73,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-f387d024fc75569d2a4a338bfda76cc2f328f627/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f387d024fc75569d2a4a338bfda76cc2f328f627/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f387d024fc75569d2a4a338bfda76cc2f328f627/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f387d024fc75569d2a4a338bfda76cc2f328f627/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25998.75,
+      "total_prod_files": 5074,
+      "node_wall_ms": 28094.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "f4e93919e4608cfc50849a1f764fd856e0917401",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3016.0,
+      "extract_ms": 10031.0,
+      "files_extracted": 6286,
+      "bytes_extracted": 37604949,
+      "checkout_mb": 37.6,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-f4e93919e4608cfc50849a1f764fd856e0917401/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f4e93919e4608cfc50849a1f764fd856e0917401/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f4e93919e4608cfc50849a1f764fd856e0917401/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-f4e93919e4608cfc50849a1f764fd856e0917401/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 28665.81,
+      "total_prod_files": 4794,
+      "node_wall_ms": 30312.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "fa5e7e46d875d4143510944f19d79df7b1739bab",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3125.0,
+      "extract_ms": 8188.0,
+      "files_extracted": 6195,
+      "bytes_extracted": 37022209,
+      "checkout_mb": 37.02,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-fa5e7e46d875d4143510944f19d79df7b1739bab/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fa5e7e46d875d4143510944f19d79df7b1739bab/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fa5e7e46d875d4143510944f19d79df7b1739bab/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fa5e7e46d875d4143510944f19d79df7b1739bab/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 23629.16,
+      "total_prod_files": 4712,
+      "node_wall_ms": 26625.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "django/django",
+      "commit": "fbacaa58ffc5a62456ee68b90efa13957f761ce4",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2984.0,
+      "extract_ms": 7125.0,
+      "files_extracted": 6613,
+      "bytes_extracted": 40966565,
+      "checkout_mb": 40.97,
+      "skipped_counts": {
+        "symlink": 4
+      },
+      "skipped_examples": [
+        {
+          "path": "django-fbacaa58ffc5a62456ee68b90efa13957f761ce4/docs/_theme/djangodocs-epub/static/docicons-behindscenes.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fbacaa58ffc5a62456ee68b90efa13957f761ce4/docs/_theme/djangodocs-epub/static/docicons-note.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fbacaa58ffc5a62456ee68b90efa13957f761ce4/docs/_theme/djangodocs-epub/static/docicons-philosophy.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        },
+        {
+          "path": "django-fbacaa58ffc5a62456ee68b90efa13957f761ce4/docs/_theme/djangodocs-epub/static/docicons-warning.png",
+          "reason": "symlink",
+          "detail": "link member not extracted"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 25502.78,
+      "total_prod_files": 5046,
+      "node_wall_ms": 29532.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "python",
+      "repo": "pallets/flask",
+      "commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2281.0,
+      "extract_ms": 281.0,
+      "files_extracted": 251,
+      "bytes_extracted": 1578533,
+      "checkout_mb": 1.58,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 5015.21,
+      "total_prod_files": 210,
+      "node_wall_ms": 5156.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    }
+  ]
+}

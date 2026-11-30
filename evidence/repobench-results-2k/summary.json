@@ -1,0 +1,697 @@
+{
+  "benchmark": "RepoBench-R (tianyang/repobench_python_v1.1, python v1.1)",
+  "task": "candidate-file retrieval: query=import_statement+cropped_code, rank context paths, k=1/3/5/10",
+  "gold_definitions": {
+    "gold_index": "path of context[gold_snippet_index]; dataset label (snippet the next line reuses)",
+    "gold_text": "candidates whose snippet literally contains next_line (fallback)",
+    "gold_text_strict": "gold_text restricted to next_line length >= 12",
+    "gold_combined": "gold_index when non-empty, else gold_text (headline)"
+  },
+  "sampled": {
+    "per_split": 2000,
+    "seed": 13,
+    "splits": [
+      "in_file",
+      "cross_file_first",
+      "cross_file_random"
+    ],
+    "row_totals": {
+      "in_file": 7910,
+      "cross_file_first": 8033,
+      "cross_file_random": 7618
+    },
+    "picked": {
+      "in_file": 2000,
+      "cross_file_first": 2000,
+      "cross_file_random": 2000
+    }
+  },
+  "evaluated": 6000,
+  "elapsed_s": 10073.3,
+  "cockpit": "D:\\Agent-Studio\\Antigravity-Workspace\\ZoomCockpit-evidence-dev",
+  "cbm": "C:\\Users\\Zegel\\.cache\\zoom-cockpit\\bin\\codebase-memory-mcp.exe",
+  "index_cache": "C:\\Users\\Zegel\\AppData\\Local\\Temp\\zc-repobench-idx2",
+  "preflight": {
+    "ok": true,
+    "status": "ok",
+    "mode": null,
+    "files": [
+      "_probe_src/alpha.py",
+      "_probe_src/beta.py"
+    ],
+    "locate_ms": 8865.2,
+    "error": null
+  },
+  "splits": {
+    "in_file": {
+      "n_sampled": 2000,
+      "n_ok": 2000,
+      "n_failed": 0,
+      "failures": {},
+      "no_gold": 1762,
+      "gold_source": {
+        "none": 1762,
+        "text": 238
+      },
+      "gold_usable": {
+        "idx_usable=False|text_usable=False": 1762,
+        "idx_usable=False|text_usable=True": 238
+      },
+      "modes": {
+        "None": 2000
+      },
+      "retrieval_paths": {
+        "graph": 1955,
+        "None": 45
+      },
+      "low_confidence": 0,
+      "no_candidates": 45,
+      "empty_after_filter": 0,
+      "median_locate_ms": 1590.3,
+      "median_write_ms": 4.2,
+      "elapsed_s": 3543.3,
+      "metrics": {
+        "gold_index": {
+          "n": 0
+        },
+        "gold_text": {
+          "n": 238,
+          "Acc_all@1": 0.5,
+          "Acc_any@1": 0.7563,
+          "Recall@1": 0.5942,
+          "Acc_all@3": 0.7563,
+          "Acc_any@3": 0.9244,
+          "Recall@3": 0.8421,
+          "Acc_all@5": 0.8571,
+          "Acc_any@5": 0.958,
+          "Recall@5": 0.9182,
+          "Acc_all@10": 0.9496,
+          "Acc_any@10": 0.9664,
+          "Recall@10": 0.9603,
+          "MRR": 0.8407
+        },
+        "gold_text_strict": {
+          "n": 141,
+          "Acc_all@1": 0.6383,
+          "Acc_any@1": 0.766,
+          "Recall@1": 0.6895,
+          "Acc_all@3": 0.8794,
+          "Acc_any@3": 0.9291,
+          "Recall@3": 0.9026,
+          "Acc_all@5": 0.9149,
+          "Acc_any@5": 0.9574,
+          "Recall@5": 0.9383,
+          "Acc_all@10": 0.9433,
+          "Acc_any@10": 0.9645,
+          "Recall@10": 0.9551,
+          "MRR": 0.8441
+        },
+        "gold_combined": {
+          "n": 238,
+          "Acc_all@1": 0.5,
+          "Acc_any@1": 0.7563,
+          "Recall@1": 0.5942,
+          "Acc_all@3": 0.7563,
+          "Acc_any@3": 0.9244,
+          "Recall@3": 0.8421,
+          "Acc_all@5": 0.8571,
+          "Acc_any@5": 0.958,
+          "Recall@5": 0.9182,
+          "Acc_all@10": 0.9496,
+          "Acc_any@10": 0.9664,
+          "Recall@10": 0.9603,
+          "MRR": 0.8407
+        }
+      },
+      "candidate_size": {
+        "min": 1,
+        "median": 5,
+        "max": 46,
+        "trivial_coverage": {
+          "@1": 0.0665,
+          "@3": 0.3705,
+          "@5": 0.57,
+          "@10": 0.8615
+        },
+        "cases_gt_5": 860,
+        "cases_gt_10": 277
+      },
+      "metrics_discriminative_gt10": {
+        "gold_index": {
+          "n": 0
+        },
+        "gold_text": {
+          "n": 27,
+          "Acc_all@1": 0.2963,
+          "Acc_any@1": 0.6296,
+          "Recall@1": 0.4047,
+          "Acc_all@3": 0.3704,
+          "Acc_any@3": 0.7037,
+          "Recall@3": 0.5272,
+          "Acc_all@5": 0.4074,
+          "Acc_any@5": 0.7778,
+          "Recall@5": 0.5862,
+          "Acc_all@10": 0.6667,
+          "Acc_any@10": 0.8148,
+          "Recall@10": 0.7613,
+          "MRR": 0.6877
+        },
+        "gold_text_strict": {
+          "n": 17,
+          "Acc_all@1": 0.4118,
+          "Acc_any@1": 0.5882,
+          "Recall@1": 0.4902,
+          "Acc_all@3": 0.5294,
+          "Acc_any@3": 0.6471,
+          "Recall@3": 0.5784,
+          "Acc_all@5": 0.5294,
+          "Acc_any@5": 0.7059,
+          "Recall@5": 0.6078,
+          "Acc_all@10": 0.5882,
+          "Acc_any@10": 0.7647,
+          "Recall@10": 0.6863,
+          "MRR": 0.6392
+        },
+        "gold_combined": {
+          "n": 27,
+          "Acc_all@1": 0.2963,
+          "Acc_any@1": 0.6296,
+          "Recall@1": 0.4047,
+          "Acc_all@3": 0.3704,
+          "Acc_any@3": 0.7037,
+          "Recall@3": 0.5272,
+          "Acc_all@5": 0.4074,
+          "Acc_any@5": 0.7778,
+          "Recall@5": 0.5862,
+          "Acc_all@10": 0.6667,
+          "Acc_any@10": 0.8148,
+          "Recall@10": 0.7613,
+          "MRR": 0.6877
+        }
+      }
+    },
+    "cross_file_first": {
+      "n_sampled": 2000,
+      "n_ok": 2000,
+      "n_failed": 0,
+      "failures": {},
+      "no_gold": 1,
+      "gold_source": {
+        "index": 1999,
+        "none": 1
+      },
+      "gold_usable": {
+        "idx_usable=True|text_usable=False": 1844,
+        "idx_usable=True|text_usable=True": 155,
+        "idx_usable=False|text_usable=False": 1
+      },
+      "modes": {
+        "None": 2000
+      },
+      "retrieval_paths": {
+        "graph": 1951,
+        "None": 49
+      },
+      "low_confidence": 0,
+      "no_candidates": 49,
+      "empty_after_filter": 0,
+      "median_locate_ms": 1591.3,
+      "median_write_ms": 4.0,
+      "elapsed_s": 3271.58,
+      "metrics": {
+        "gold_index": {
+          "n": 1999,
+          "Acc_all@1": 0.3412,
+          "Acc_any@1": 0.3412,
+          "Recall@1": 0.3412,
+          "Acc_all@3": 0.6863,
+          "Acc_any@3": 0.6863,
+          "Recall@3": 0.6863,
+          "Acc_all@5": 0.8329,
+          "Acc_any@5": 0.8329,
+          "Recall@5": 0.8329,
+          "Acc_all@10": 0.9415,
+          "Acc_any@10": 0.9415,
+          "Recall@10": 0.9415,
+          "MRR": 0.5417
+        },
+        "gold_text": {
+          "n": 155,
+          "Acc_all@1": 0.5161,
+          "Acc_any@1": 0.5871,
+          "Recall@1": 0.5475,
+          "Acc_all@3": 0.7419,
+          "Acc_any@3": 0.7935,
+          "Recall@3": 0.7671,
+          "Acc_all@5": 0.8452,
+          "Acc_any@5": 0.8839,
+          "Recall@5": 0.8649,
+          "Acc_all@10": 0.929,
+          "Acc_any@10": 0.9355,
+          "Recall@10": 0.9333,
+          "MRR": 0.7015
+        },
+        "gold_text_strict": {
+          "n": 144,
+          "Acc_all@1": 0.5208,
+          "Acc_any@1": 0.5972,
+          "Recall@1": 0.5546,
+          "Acc_all@3": 0.7431,
+          "Acc_any@3": 0.7986,
+          "Recall@3": 0.7701,
+          "Acc_all@5": 0.8472,
+          "Acc_any@5": 0.8889,
+          "Recall@5": 0.8685,
+          "Acc_all@10": 0.9306,
+          "Acc_any@10": 0.9375,
+          "Recall@10": 0.9352,
+          "MRR": 0.7087
+        },
+        "gold_combined": {
+          "n": 1999,
+          "Acc_all@1": 0.3412,
+          "Acc_any@1": 0.3412,
+          "Recall@1": 0.3412,
+          "Acc_all@3": 0.6863,
+          "Acc_any@3": 0.6863,
+          "Recall@3": 0.6863,
+          "Acc_all@5": 0.8329,
+          "Acc_any@5": 0.8329,
+          "Recall@5": 0.8329,
+          "Acc_all@10": 0.9415,
+          "Acc_any@10": 0.9415,
+          "Recall@10": 0.9415,
+          "MRR": 0.5417
+        }
+      },
+      "candidate_size": {
+        "min": 1,
+        "median": 5,
+        "max": 35,
+        "trivial_coverage": {
+          "@1": 0.0735,
+          "@3": 0.358,
+          "@5": 0.563,
+          "@10": 0.8665
+        },
+        "cases_gt_5": 874,
+        "cases_gt_10": 267
+      },
+      "metrics_discriminative_gt10": {
+        "gold_index": {
+          "n": 267,
+          "Acc_all@1": 0.1086,
+          "Acc_any@1": 0.1086,
+          "Recall@1": 0.1086,
+          "Acc_all@3": 0.2996,
+          "Acc_any@3": 0.2996,
+          "Recall@3": 0.2996,
+          "Acc_all@5": 0.4007,
+          "Acc_any@5": 0.4007,
+          "Recall@5": 0.4007,
+          "Acc_all@10": 0.6442,
+          "Acc_any@10": 0.6442,
+          "Recall@10": 0.6442,
+          "MRR": 0.2442
+        },
+        "gold_text": {
+          "n": 21,
+          "Acc_all@1": 0.1905,
+          "Acc_any@1": 0.2857,
+          "Recall@1": 0.2302,
+          "Acc_all@3": 0.4762,
+          "Acc_any@3": 0.5238,
+          "Recall@3": 0.4921,
+          "Acc_all@5": 0.5714,
+          "Acc_any@5": 0.6667,
+          "Recall@5": 0.627,
+          "Acc_all@10": 0.8095,
+          "Acc_any@10": 0.8571,
+          "Recall@10": 0.8413,
+          "MRR": 0.4435
+        },
+        "gold_text_strict": {
+          "n": 17,
+          "Acc_all@1": 0.2353,
+          "Acc_any@1": 0.3529,
+          "Recall@1": 0.2843,
+          "Acc_all@3": 0.4706,
+          "Acc_any@3": 0.5294,
+          "Recall@3": 0.4902,
+          "Acc_all@5": 0.5882,
+          "Acc_any@5": 0.7059,
+          "Recall@5": 0.6569,
+          "Acc_all@10": 0.8235,
+          "Acc_any@10": 0.8824,
+          "Recall@10": 0.8627,
+          "MRR": 0.4904
+        },
+        "gold_combined": {
+          "n": 267,
+          "Acc_all@1": 0.1086,
+          "Acc_any@1": 0.1086,
+          "Recall@1": 0.1086,
+          "Acc_all@3": 0.2996,
+          "Acc_any@3": 0.2996,
+          "Recall@3": 0.2996,
+          "Acc_all@5": 0.4007,
+          "Acc_any@5": 0.4007,
+          "Recall@5": 0.4007,
+          "Acc_all@10": 0.6442,
+          "Acc_any@10": 0.6442,
+          "Recall@10": 0.6442,
+          "MRR": 0.2442
+        }
+      }
+    },
+    "cross_file_random": {
+      "n_sampled": 2000,
+      "n_ok": 2000,
+      "n_failed": 0,
+      "failures": {},
+      "no_gold": 2,
+      "gold_source": {
+        "index": 1998,
+        "none": 2
+      },
+      "gold_usable": {
+        "idx_usable=True|text_usable=False": 1854,
+        "idx_usable=True|text_usable=True": 144,
+        "idx_usable=False|text_usable=False": 2
+      },
+      "modes": {
+        "None": 2000
+      },
+      "retrieval_paths": {
+        "graph": 1947,
+        "None": 53
+      },
+      "low_confidence": 0,
+      "no_candidates": 53,
+      "empty_after_filter": 0,
+      "median_locate_ms": 1587.4,
+      "median_write_ms": 3.9,
+      "elapsed_s": 3257.67,
+      "metrics": {
+        "gold_index": {
+          "n": 1998,
+          "Acc_all@1": 0.3453,
+          "Acc_any@1": 0.3453,
+          "Recall@1": 0.3453,
+          "Acc_all@3": 0.7092,
+          "Acc_any@3": 0.7092,
+          "Recall@3": 0.7092,
+          "Acc_all@5": 0.8564,
+          "Acc_any@5": 0.8564,
+          "Recall@5": 0.8564,
+          "Acc_all@10": 0.9459,
+          "Acc_any@10": 0.9459,
+          "Recall@10": 0.9459,
+          "MRR": 0.5504
+        },
+        "gold_text": {
+          "n": 144,
+          "Acc_all@1": 0.5694,
+          "Acc_any@1": 0.6528,
+          "Recall@1": 0.6053,
+          "Acc_all@3": 0.8194,
+          "Acc_any@3": 0.8819,
+          "Recall@3": 0.8461,
+          "Acc_all@5": 0.8472,
+          "Acc_any@5": 0.9097,
+          "Recall@5": 0.8866,
+          "Acc_all@10": 0.9236,
+          "Acc_any@10": 0.9236,
+          "Recall@10": 0.9236,
+          "MRR": 0.7619
+        },
+        "gold_text_strict": {
+          "n": 125,
+          "Acc_all@1": 0.584,
+          "Acc_any@1": 0.656,
+          "Recall@1": 0.6167,
+          "Acc_all@3": 0.832,
+          "Acc_any@3": 0.888,
+          "Recall@3": 0.856,
+          "Acc_all@5": 0.856,
+          "Acc_any@5": 0.912,
+          "Recall@5": 0.89,
+          "Acc_all@10": 0.928,
+          "Acc_any@10": 0.928,
+          "Recall@10": 0.928,
+          "MRR": 0.7677
+        },
+        "gold_combined": {
+          "n": 1998,
+          "Acc_all@1": 0.3453,
+          "Acc_any@1": 0.3453,
+          "Recall@1": 0.3453,
+          "Acc_all@3": 0.7092,
+          "Acc_any@3": 0.7092,
+          "Recall@3": 0.7092,
+          "Acc_all@5": 0.8564,
+          "Acc_any@5": 0.8564,
+          "Recall@5": 0.8564,
+          "Acc_all@10": 0.9459,
+          "Acc_any@10": 0.9459,
+          "Recall@10": 0.9459,
+          "MRR": 0.5504
+        }
+      },
+      "candidate_size": {
+        "min": 1,
+        "median": 5,
+        "max": 46,
+        "trivial_coverage": {
+          "@1": 0.0835,
+          "@3": 0.3755,
+          "@5": 0.577,
+          "@10": 0.8615
+        },
+        "cases_gt_5": 846,
+        "cases_gt_10": 277
+      },
+      "metrics_discriminative_gt10": {
+        "gold_index": {
+          "n": 277,
+          "Acc_all@1": 0.1552,
+          "Acc_any@1": 0.1552,
+          "Recall@1": 0.1552,
+          "Acc_all@3": 0.3394,
+          "Acc_any@3": 0.3394,
+          "Recall@3": 0.3394,
+          "Acc_all@5": 0.4838,
+          "Acc_any@5": 0.4838,
+          "Recall@5": 0.4838,
+          "Acc_all@10": 0.6859,
+          "Acc_any@10": 0.6859,
+          "Recall@10": 0.6859,
+          "MRR": 0.2909
+        },
+        "gold_text": {
+          "n": 27,
+          "Acc_all@1": 0.2963,
+          "Acc_any@1": 0.4815,
+          "Recall@1": 0.3673,
+          "Acc_all@3": 0.4074,
+          "Acc_any@3": 0.6296,
+          "Recall@3": 0.4938,
+          "Acc_all@5": 0.4074,
+          "Acc_any@5": 0.6296,
+          "Recall@5": 0.5525,
+          "Acc_all@10": 0.6667,
+          "Acc_any@10": 0.6667,
+          "Recall@10": 0.6667,
+          "MRR": 0.5531
+        },
+        "gold_text_strict": {
+          "n": 24,
+          "Acc_all@1": 0.3333,
+          "Acc_any@1": 0.5,
+          "Recall@1": 0.3993,
+          "Acc_all@3": 0.4583,
+          "Acc_any@3": 0.6667,
+          "Recall@3": 0.5417,
+          "Acc_all@5": 0.4583,
+          "Acc_any@5": 0.6667,
+          "Recall@5": 0.5938,
+          "Acc_all@10": 0.7083,
+          "Acc_any@10": 0.7083,
+          "Recall@10": 0.7083,
+          "MRR": 0.5806
+        },
+        "gold_combined": {
+          "n": 277,
+          "Acc_all@1": 0.1552,
+          "Acc_any@1": 0.1552,
+          "Recall@1": 0.1552,
+          "Acc_all@3": 0.3394,
+          "Acc_any@3": 0.3394,
+          "Recall@3": 0.3394,
+          "Acc_all@5": 0.4838,
+          "Acc_any@5": 0.4838,
+          "Recall@5": 0.4838,
+          "Acc_all@10": 0.6859,
+          "Acc_any@10": 0.6859,
+          "Recall@10": 0.6859,
+          "MRR": 0.2909
+        }
+      }
+    }
+  },
+  "overall": {
+    "n_sampled": 6000,
+    "n_ok": 6000,
+    "n_failed": 0,
+    "no_gold": 1765,
+    "low_confidence": 0,
+    "failures": {},
+    "median_locate_ms": 1589.9,
+    "elapsed_s": 10073.3,
+    "metrics": {
+      "gold_index": {
+        "n": 3997,
+        "Acc_all@1": 0.3433,
+        "Acc_any@1": 0.3433,
+        "Recall@1": 0.3433,
+        "Acc_all@3": 0.6978,
+        "Acc_any@3": 0.6978,
+        "Recall@3": 0.6978,
+        "Acc_all@5": 0.8446,
+        "Acc_any@5": 0.8446,
+        "Recall@5": 0.8446,
+        "Acc_all@10": 0.9437,
+        "Acc_any@10": 0.9437,
+        "Recall@10": 0.9437,
+        "MRR": 0.5461
+      },
+      "gold_text": {
+        "n": 537,
+        "Acc_all@1": 0.5233,
+        "Acc_any@1": 0.6797,
+        "Recall@1": 0.5837,
+        "Acc_all@3": 0.7691,
+        "Acc_any@3": 0.8752,
+        "Recall@3": 0.8215,
+        "Acc_all@5": 0.851,
+        "Acc_any@5": 0.9236,
+        "Recall@5": 0.8944,
+        "Acc_all@10": 0.9367,
+        "Acc_any@10": 0.946,
+        "Recall@10": 0.9427,
+        "MRR": 0.7794
+      },
+      "gold_text_strict": {
+        "n": 410,
+        "Acc_all@1": 0.5805,
+        "Acc_any@1": 0.6732,
+        "Recall@1": 0.6199,
+        "Acc_all@3": 0.8171,
+        "Acc_any@3": 0.8707,
+        "Recall@3": 0.8419,
+        "Acc_all@5": 0.8732,
+        "Acc_any@5": 0.9195,
+        "Recall@5": 0.8991,
+        "Acc_all@10": 0.9341,
+        "Acc_any@10": 0.9439,
+        "Recall@10": 0.9398,
+        "MRR": 0.7733
+      },
+      "gold_combined": {
+        "n": 4235,
+        "Acc_all@1": 0.3521,
+        "Acc_any@1": 0.3665,
+        "Recall@1": 0.3574,
+        "Acc_all@3": 0.7011,
+        "Acc_any@3": 0.7105,
+        "Recall@3": 0.7059,
+        "Acc_all@5": 0.8453,
+        "Acc_any@5": 0.851,
+        "Recall@5": 0.8488,
+        "Acc_all@10": 0.944,
+        "Acc_any@10": 0.945,
+        "Recall@10": 0.9446,
+        "MRR": 0.5626
+      }
+    },
+    "candidate_size": {
+      "min": 1,
+      "median": 5,
+      "max": 46,
+      "trivial_coverage": {
+        "@1": 0.0745,
+        "@3": 0.368,
+        "@5": 0.57,
+        "@10": 0.8632
+      },
+      "cases_gt_5": 2580,
+      "cases_gt_10": 821
+    },
+    "metrics_discriminative_gt10": {
+      "gold_index": {
+        "n": 544,
+        "Acc_all@1": 0.1324,
+        "Acc_any@1": 0.1324,
+        "Recall@1": 0.1324,
+        "Acc_all@3": 0.3199,
+        "Acc_any@3": 0.3199,
+        "Recall@3": 0.3199,
+        "Acc_all@5": 0.443,
+        "Acc_any@5": 0.443,
+        "Recall@5": 0.443,
+        "Acc_all@10": 0.6654,
+        "Acc_any@10": 0.6654,
+        "Recall@10": 0.6654,
+        "MRR": 0.268
+      },
+      "gold_text": {
+        "n": 75,
+        "Acc_all@1": 0.2667,
+        "Acc_any@1": 0.48,
+        "Recall@1": 0.3424,
+        "Acc_all@3": 0.4133,
+        "Acc_any@3": 0.6267,
+        "Recall@3": 0.5053,
+        "Acc_all@5": 0.4533,
+        "Acc_any@5": 0.6933,
+        "Recall@5": 0.5855,
+        "Acc_all@10": 0.7067,
+        "Acc_any@10": 0.7733,
+        "Recall@10": 0.7496,
+        "MRR": 0.5708
+      },
+      "gold_text_strict": {
+        "n": 58,
+        "Acc_all@1": 0.3276,
+        "Acc_any@1": 0.4828,
+        "Recall@1": 0.3922,
+        "Acc_all@3": 0.4828,
+        "Acc_any@3": 0.6207,
+        "Recall@3": 0.5374,
+        "Acc_all@5": 0.5172,
+        "Acc_any@5": 0.6897,
+        "Recall@5": 0.6164,
+        "Acc_all@10": 0.7069,
+        "Acc_any@10": 0.7759,
+        "Recall@10": 0.7471,
+        "MRR": 0.5713
+      },
+      "gold_combined": {
+        "n": 571,
+        "Acc_all@1": 0.1401,
+        "Acc_any@1": 0.1559,
+        "Recall@1": 0.1452,
+        "Acc_all@3": 0.3222,
+        "Acc_any@3": 0.338,
+        "Recall@3": 0.3297,
+        "Acc_all@5": 0.4413,
+        "Acc_any@5": 0.4588,
+        "Recall@5": 0.4498,
+        "Acc_all@10": 0.6655,
+        "Acc_any@10": 0.6725,
+        "Recall@10": 0.67,
+        "MRR": 0.2879
+      }
+    }
+  }
+}

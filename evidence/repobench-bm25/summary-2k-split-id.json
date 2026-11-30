@@ -1,0 +1,78 @@
+{
+  "method": "Okapi BM25 over the same candidate snippets (k1=1.5, b=0.75)",
+  "sampled_rows": 6000,
+  "scored": 4173,
+  "gold_source_counts": {
+    "gold_none": 1827,
+    "gold_text": 176,
+    "gold_index": 3997
+  },
+  "overall": {
+    "Acc@1": [
+      4173,
+      0.3535
+    ],
+    "Acc@3": [
+      4173,
+      0.7124
+    ],
+    "Acc@5": [
+      4173,
+      0.8624
+    ],
+    "Acc@10": [
+      4173,
+      0.9708
+    ]
+  },
+  "candidates_gt_10": {
+    "Acc@1": [
+      564,
+      0.1596
+    ],
+    "Acc@3": [
+      564,
+      0.3617
+    ],
+    "Acc@5": [
+      564,
+      0.5053
+    ],
+    "Acc@10": [
+      564,
+      0.7837
+    ]
+  },
+  "per_split": {
+    "cross_file_first": {
+      "Acc@1": [
+        1999,
+        0.3337
+      ],
+      "Acc@5": [
+        1999,
+        0.8484
+      ]
+    },
+    "cross_file_random": {
+      "Acc@1": [
+        1998,
+        0.3509
+      ],
+      "Acc@5": [
+        1998,
+        0.8704
+      ]
+    },
+    "in_file": {
+      "Acc@1": [
+        176,
+        0.608
+      ],
+      "Acc@5": [
+        176,
+        0.9318
+      ]
+    }
+  }
+}

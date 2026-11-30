@@ -1,0 +1,91 @@
+{
+  "protocol": {
+    "gt": "czlll/SWE-bench_Lite edit_functions (LocAgent relabel, 274 instances)",
+    "pred": "locate --compact --k 10 --budget 4000; funcs ranked inside top-5 files",
+    "acc": "Acc@k = all gold locations inside top-k (LocAgent eval_metric.py rule); *_any and Recall also reported"
+  },
+  "instances_recorded": 274,
+  "instances_scored": 274,
+  "instances_failed": 0,
+  "instances_no_gt": 0,
+  "errors": [],
+  "cbm_ready": 274,
+  "median_locate_ms": 1524.2,
+  "median_checkout_s": 4.8,
+  "median_cold_index_ms": 18298.8,
+  "median_prod_files": 848.0,
+  "repos": {
+    "astropy/astropy": 6,
+    "django/django": 102,
+    "matplotlib/matplotlib": 22,
+    "mwaskom/seaborn": 4,
+    "pallets/flask": 3,
+    "psf/requests": 6,
+    "pydata/xarray": 5,
+    "pylint-dev/pylint": 6,
+    "pytest-dev/pytest": 16,
+    "scikit-learn/scikit-learn": 22,
+    "sphinx-doc/sphinx": 16,
+    "sympy/sympy": 66
+  },
+  "zoom_locate": {
+    "file": {
+      "n": 274,
+      "Acc@1": 0.3467,
+      "Acc@1_any": 0.3467,
+      "Recall@1": 0.3467,
+      "Acc@3": 0.5328,
+      "Acc@3_any": 0.5328,
+      "Recall@3": 0.5328,
+      "Acc@5": 0.5803,
+      "Acc@5_any": 0.5803,
+      "Recall@5": 0.5803
+    },
+    "module": {
+      "n": 274,
+      "Acc@5": 0.4197,
+      "Acc@5_any": 0.427,
+      "Recall@5": 0.4234,
+      "Acc@10": 0.4818,
+      "Acc@10_any": 0.4891,
+      "Recall@10": 0.4854
+    },
+    "function": {
+      "n": 274,
+      "Acc@5": 0.2153,
+      "Acc@5_any": 0.2445,
+      "Recall@5": 0.2287,
+      "Acc@10": 0.281,
+      "Acc@10_any": 0.3139,
+      "Recall@10": 0.2956
+    }
+  },
+  "cbm_fts_baseline": {
+    "file": {
+      "n": 274,
+      "Acc@1": 0.1387,
+      "Acc@1_any": 0.1387,
+      "Recall@1": 0.1387,
+      "Acc@3": 0.2409,
+      "Acc@3_any": 0.2409,
+      "Recall@3": 0.2409,
+      "Acc@5": 0.3066,
+      "Acc@5_any": 0.3066,
+      "Recall@5": 0.3066
+    }
+  },
+  "crosscheck_patch_derived_gold": {
+    "file": {
+      "n": 274,
+      "Acc@1": 0.3467,
+      "Acc@1_any": 0.3467,
+      "Recall@1": 0.3467,
+      "Acc@3": 0.5328,
+      "Acc@3_any": 0.5328,
+      "Recall@3": 0.5328,
+      "Acc@5": 0.5803,
+      "Acc@5_any": 0.5803,
+      "Recall@5": 0.5803
+    }
+  }
+}

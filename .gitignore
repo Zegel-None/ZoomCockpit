@@ -7,3 +7,6 @@ reports/
 *.log
 .DS_Store
 Thumbs.db
+.zc-*/
+_snap/
+

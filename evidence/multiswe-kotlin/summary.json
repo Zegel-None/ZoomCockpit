@@ -1,0 +1,616 @@
+{
+  "benchmark": {
+    "name": "Multi-SWE-bench",
+    "dataset": "ByteDance-Seed/Multi-SWE-bench",
+    "metric": "derived file-level localization (locate top-k)",
+    "note": "派生定位口径：只评 locate 返回的 top-k 文件是否覆盖 fix_patch 中的改动文件，不跑官方端到端测试，也不等同于 Multi-SWE-bench 官方榜的修复通过率。官方榜没有 localization 赛道。"
+  },
+  "config": {
+    "langs": [
+      "kotlin"
+    ],
+    "per_lang": 25,
+    "seed": 13,
+    "max_repos_per_lang": 3,
+    "max_jsonl_mb": 80.0,
+    "max_query_chars": 8000,
+    "ks": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "cockpit": "D:\\Agent-Studio\\Antigravity-Workspace\\ZoomCockpit-evidence-dev",
+    "cbm": "C:\\Users\\Zegel\\.cache\\zoom-cockpit\\bin\\codebase-memory-mcp.exe",
+    "repos_dir": "D:\\Agent-Studio\\Antigravity-Workspace\\.zc-multiswe\\_snap",
+    "index_cache": "C:\\Users\\Zegel\\AppData\\Local\\Temp\\zc-mswe-idx-k",
+    "hf_cache": "D:\\Agent-Studio\\Antigravity-Workspace\\.zc-multiswe\\hf-cache",
+    "output_dir": "D:\\Agent-Studio\\Antigravity-Workspace\\Paper-DoneGate-ZoomCockpit\\04-待补外部实验脚手架\\public-benchmarks\\multiswe-kotlin"
+  },
+  "sample": {
+    "requested_total": 25,
+    "selected_total": 13,
+    "cases_total": 13,
+    "by_lang": {
+      "kotlin": {
+        "requested": 25,
+        "selected": 13,
+        "shortfall": 12,
+        "repos": [
+          {
+            "repo": "ankidroid/Anki-Android",
+            "file": "kotlin/ankidroid__Anki-Android_dataset.jsonl",
+            "size_mb": 2.3,
+            "eligible_rows": 6,
+            "sampled": 6
+          },
+          {
+            "repo": "square/okhttp",
+            "file": "kotlin/square__okhttp_dataset.jsonl",
+            "size_mb": 0.8,
+            "eligible_rows": 2,
+            "sampled": 2
+          },
+          {
+            "repo": "Kotlin/dataframe",
+            "file": "kotlin/Kotlin__dataframe_dataset.jsonl",
+            "size_mb": 3.2,
+            "eligible_rows": 5,
+            "sampled": 5
+          }
+        ]
+      }
+    },
+    "source_downloads": [
+      {
+        "file": "kotlin/ankidroid__Anki-Android_dataset.jsonl",
+        "download_ms": 0.0
+      },
+      {
+        "file": "kotlin/square__okhttp_dataset.jsonl",
+        "download_ms": 0.0
+      },
+      {
+        "file": "kotlin/Kotlin__dataframe_dataset.jsonl",
+        "download_ms": 0.0
+      }
+    ]
+  },
+  "gold_parse": {
+    "instances_with_diff_git": 13,
+    "instances_with_fallback_plusplus": 0,
+    "instances_without_gold": 0,
+    "renames": 0,
+    "examples": [
+      {
+        "lang": "kotlin",
+        "repo": "Kotlin/dataframe",
+        "instance_id": "Kotlin__dataframe-1072",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "core/api/core.api",
+          "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/api/rename.kt",
+          "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/Utils.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/api/rename.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/Utils.kt",
+          "dataframe-openapi-generator/src/main/kotlin/org/jetbrains/kotlinx/dataframe/io/utils.kt",
+          "docs/StardustDocs/topics/readSqlFromCustomDatabase.md"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "Kotlin/dataframe",
+        "instance_id": "Kotlin__dataframe-1517",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "core/api/core.api",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/api/insert.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/api/insert.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "Kotlin/dataframe",
+        "instance_id": "Kotlin__dataframe-641",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/jupyter/Integration.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/jupyter/Integration.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "Kotlin/dataframe",
+        "instance_id": "Kotlin__dataframe-953",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/columns/ColumnAccessorImpl.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "Kotlin/dataframe",
+        "instance_id": "Kotlin__dataframe-967",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/dataTypes/IMG.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/io/html.kt",
+          "core/src/main/kotlin/org/jetbrains/kotlinx/dataframe/jupyter/CellRenderer.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "ankidroid/Anki-Android",
+        "instance_id": "ankidroid__Anki-Android-18903",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "AnkiDroid/src/main/java/com/ichi2/anki/CardBrowser.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/browser/CardBrowserFragment.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/browser/CardBrowserViewModel.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/utils/ext/LinearLayoutManager.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "ankidroid/Anki-Android",
+        "instance_id": "ankidroid__Anki-Android-19384",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "AnkiDroid/src/main/java/com/ichi2/anki/NoteEditorFragment.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/noteeditor/NoteEditorLauncher.kt"
+        ]
+      },
+      {
+        "lang": "kotlin",
+        "repo": "ankidroid/Anki-Android",
+        "instance_id": "ankidroid__Anki-Android-19509",
+        "source": "diff --git",
+        "renames": 0,
+        "files": [
+          "AnkiDroid/src/main/java/com/ichi2/anki/AnkiActivity.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/AnkiDroidApp.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/CollectionHelper.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/DeckPicker.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/InitialActivity.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/IntentHandler.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/NavigationDrawerActivity.kt",
+          "AnkiDroid/src/main/java/com/ichi2/anki/exception/StorageAccessException.kt"
+        ]
+      }
+    ]
+  },
+  "coverage": {
+    "selected": 13,
+    "cases": 13,
+    "checkouts_ok": 13,
+    "locate_ok": 13,
+    "scored": 13,
+    "cbm_ready_snapshots": 13
+  },
+  "timing": {
+    "instances": 13,
+    "snapshots": 13,
+    "cached_checkouts": 0,
+    "totals_ms": {
+      "download": 61362.0,
+      "extract": 27982.0,
+      "cold_index": 150905.8,
+      "locate": 18322.4,
+      "node_wall": 170891.0
+    },
+    "per_instance_ms": {
+      "download": 4720.2,
+      "extract": 2152.5,
+      "cold_index": 11608.1,
+      "locate": 1409.4,
+      "node_wall": 13145.5
+    },
+    "per_snapshot_median_ms": {
+      "download": 4391.0,
+      "extract": 2000.0,
+      "cold_index": 11018.91,
+      "node_wall": 12953.0,
+      "locate": 1226.56
+    },
+    "per_lang": {
+      "kotlin": {
+        "median_locate_ms": 1226.56,
+        "mean_locate_ms": 1409.42,
+        "median_cold_index_ms": 11018.91,
+        "median_checkout_ms": 6938.0
+      }
+    }
+  },
+  "disk": {
+    "hf_cache_mb": 151.54,
+    "hf_cache_files": 41,
+    "repos_dir_mb": 2261.05,
+    "repos_dir_files": 146533,
+    "index_cache_mb": 2451.21,
+    "index_cache_files": 78,
+    "projected_100_cases_mb": {
+      "repos": 17392.7,
+      "index": 18855.5,
+      "hf": 151.5
+    }
+  },
+  "metrics": {
+    "overall": {
+      "n": 13,
+      "Acc@1": 0.0,
+      "AnyAcc@1": 0.3077,
+      "Recall@1": 0.109,
+      "Acc@3": 0.1538,
+      "AnyAcc@3": 0.4615,
+      "Recall@3": 0.2564,
+      "Acc@5": 0.1538,
+      "AnyAcc@5": 0.5385,
+      "Recall@5": 0.3077,
+      "Acc@10": 0.3077,
+      "AnyAcc@10": 0.7692,
+      "Recall@10": 0.5577
+    },
+    "by_lang": {
+      "kotlin": {
+        "requested": 25,
+        "selected": 13,
+        "cases": 13,
+        "scored": 13,
+        "metrics": {
+          "n": 13,
+          "Acc@1": 0.0,
+          "AnyAcc@1": 0.3077,
+          "Recall@1": 0.109,
+          "Acc@3": 0.1538,
+          "AnyAcc@3": 0.4615,
+          "Recall@3": 0.2564,
+          "Acc@5": 0.1538,
+          "AnyAcc@5": 0.5385,
+          "Recall@5": 0.3077,
+          "Acc@10": 0.3077,
+          "AnyAcc@10": 0.7692,
+          "Recall@10": 0.5577
+        }
+      }
+    }
+  },
+  "failures": {
+    "checkout_failed": 0,
+    "locate_group_failed": 0,
+    "locate_failed": 0,
+    "gold_empty_after_test_exclusion": 0,
+    "gold_all_missing_in_checkout": 0,
+    "gold_files_missing_in_checkout": 2,
+    "jsonl_row_missing": 0,
+    "query_truncated": 0,
+    "windows_path_skips": {
+      "too_long": 2
+    },
+    "checkout_examples": [],
+    "locate_examples": [],
+    "skipped_path_examples": [
+      {
+        "repo": "Kotlin/dataframe",
+        "commit": "a34302f0926110b1b0bd6fd3541f4d7edec95bca",
+        "path": "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/aggregation/aggregators/multipleColumnsHandlers/FlatteningMultipleColumnsHandler.kt",
+        "reason": "too_long",
+        "detail": "absolute path length 248 > 240"
+      },
+      {
+        "repo": "Kotlin/dataframe",
+        "commit": "a34302f0926110b1b0bd6fd3541f4d7edec95bca",
+        "path": "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/aggregation/aggregators/multipleColumnsHandlers/TwoStepMultipleColumnsHandler.kt",
+        "reason": "too_long",
+        "detail": "absolute path length 245 > 240"
+      }
+    ]
+  },
+  "repos": [
+    {
+      "lang": "kotlin",
+      "repo": "Kotlin/dataframe",
+      "commit": "0f88b555e2ded754840a445d8d1ef7d68f17b024",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 6406.0,
+      "extract_ms": 2500.0,
+      "files_extracted": 1899,
+      "bytes_extracted": 161483692,
+      "checkout_mb": 161.48,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 14164.59,
+      "total_prod_files": 1773,
+      "node_wall_ms": 15313.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "Kotlin/dataframe",
+      "commit": "1d2eb2ef79b451664dfc731a2f5cb78117e16e4b",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 7156.0,
+      "extract_ms": 2000.0,
+      "files_extracted": 1810,
+      "bytes_extracted": 158306283,
+      "checkout_mb": 158.31,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 13653.91,
+      "total_prod_files": 1694,
+      "node_wall_ms": 14594.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "Kotlin/dataframe",
+      "commit": "7695fb290f6588d00ce3d5033c542141aaec4b3d",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2953.0,
+      "extract_ms": 1297.0,
+      "files_extracted": 1751,
+      "bytes_extracted": 45949829,
+      "checkout_mb": 45.95,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 12211.33,
+      "total_prod_files": 1644,
+      "node_wall_ms": 13234.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "Kotlin/dataframe",
+      "commit": "9de12a32af25942caccc2f52a2b8ae98802212fb",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 3110.0,
+      "extract_ms": 1219.0,
+      "files_extracted": 1463,
+      "bytes_extracted": 41306378,
+      "checkout_mb": 41.31,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 11262.01,
+      "total_prod_files": 1405,
+      "node_wall_ms": 12047.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "Kotlin/dataframe",
+      "commit": "a34302f0926110b1b0bd6fd3541f4d7edec95bca",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 8782.0,
+      "extract_ms": 2796.0,
+      "files_extracted": 2250,
+      "bytes_extracted": 263708462,
+      "checkout_mb": 263.71,
+      "skipped_counts": {
+        "too_long": 2
+      },
+      "skipped_examples": [
+        {
+          "path": "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/aggregation/aggregators/multipleColumnsHandlers/FlatteningMultipleColumnsHandler.kt",
+          "reason": "too_long",
+          "detail": "absolute path length 248 > 240"
+        },
+        {
+          "path": "core/generated-sources/src/main/kotlin/org/jetbrains/kotlinx/dataframe/impl/aggregation/aggregators/multipleColumnsHandlers/TwoStepMultipleColumnsHandler.kt",
+          "reason": "too_long",
+          "detail": "absolute path length 245 > 240"
+        }
+      ],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 17483.41,
+      "total_prod_files": 2064,
+      "node_wall_ms": 18844.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "0ef7450b619afae2aa3bfab925a3427b10031f5c",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 4438.0,
+      "extract_ms": 3515.0,
+      "files_extracted": 3600,
+      "bytes_extracted": 68760988,
+      "checkout_mb": 68.76,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 10949.42,
+      "total_prod_files": 3017,
+      "node_wall_ms": 12593.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "77002d5b4331568249dd47c2db6d3a906c960c73",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 4313.0,
+      "extract_ms": 2625.0,
+      "files_extracted": 3569,
+      "bytes_extracted": 68497194,
+      "checkout_mb": 68.5,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 11016.15,
+      "total_prod_files": 2986,
+      "node_wall_ms": 12953.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "8bfadcbe33cb68af5caa471bdce5f80a922500bb",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 4391.0,
+      "extract_ms": 1640.0,
+      "files_extracted": 3529,
+      "bytes_extracted": 68321474,
+      "checkout_mb": 68.32,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 10680.46,
+      "total_prod_files": 2946,
+      "node_wall_ms": 12859.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "c2e0e7d81496ee69a5351ebda2df130c1c68b1f2",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 5219.0,
+      "extract_ms": 3734.0,
+      "files_extracted": 3550,
+      "bytes_extracted": 68398588,
+      "checkout_mb": 68.4,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 11018.91,
+      "total_prod_files": 2967,
+      "node_wall_ms": 13141.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "d50e845f4b0546ed24f9db8d448e94fca28fe9bf",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 5094.0,
+      "extract_ms": 3015.0,
+      "files_extracted": 3521,
+      "bytes_extracted": 68213686,
+      "checkout_mb": 68.21,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 11795.22,
+      "total_prod_files": 2938,
+      "node_wall_ms": 14937.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "ankidroid/Anki-Android",
+      "commit": "e4b78d0dbaa1f48b0a3aac89ac9fdd914d4aa38e",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 4219.0,
+      "extract_ms": 1813.0,
+      "files_extracted": 3592,
+      "bytes_extracted": 69070092,
+      "checkout_mb": 69.07,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 10742.15,
+      "total_prod_files": 3015,
+      "node_wall_ms": 12860.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "square/okhttp",
+      "commit": "07fe953b40543dd2be05b785e67577f49211f485",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2672.0,
+      "extract_ms": 1531.0,
+      "files_extracted": 752,
+      "bytes_extracted": 7389335,
+      "checkout_mb": 7.39,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 7814.77,
+      "total_prod_files": 697,
+      "node_wall_ms": 8969.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    },
+    {
+      "lang": "kotlin",
+      "repo": "square/okhttp",
+      "commit": "1ff16232f86d2b302840a3bb2f9d386e94374753",
+      "instances": 1,
+      "checkout_ok": true,
+      "checkout_cached": false,
+      "download_ms": 2609.0,
+      "extract_ms": 297.0,
+      "files_extracted": 569,
+      "bytes_extracted": 5230678,
+      "checkout_mb": 5.23,
+      "skipped_counts": {},
+      "skipped_examples": [],
+      "cbm_available": true,
+      "cbm_error": null,
+      "cold_index_ms": 8113.51,
+      "total_prod_files": 547,
+      "node_wall_ms": 8547.0,
+      "locate_ok": 1,
+      "locate_fail": 0
+    }
+  ]
+}

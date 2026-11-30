@@ -1,6 +1,6 @@
 # ZoomCockpit · 面向 AI 编程代理的代码按需变焦驾驶舱
 
-**简体中文** | [English](./README.en.md) | [v2.0.0 Release](https://github.com/Zegel-None/ZoomCockpit/releases/tag/v2.0.0)
+**简体中文** | [English](./README.en.md) | [v2.0.0 Release](https://github.com/Zegel-None/ZoomCockpit/releases/tag/v2.0.0) | [基准原始材料](./evidence/) | [远端开发接手清单](./REMOTE-DEV.md)
 
 **ZoomCockpit** 是一个**零大模型依赖、零向量数据库、零 npm 运行时依赖**的本地代码导航引擎。支持 **Google Antigravity**、**OpenAI Codex（桌面端 / CLI）**、**DeepSeek Harness (DSH)** 原生插件，以及 **标准 stdio MCP**（Claude Code / Cursor / Windsurf）和 **通用 CLI** 五种接入形态。
 

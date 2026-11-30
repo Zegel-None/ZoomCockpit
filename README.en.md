@@ -1,6 +1,6 @@
 # ZoomCockpit · On-Demand Codebase Zoom Cockpit for Coding Agents
 
-[简体中文](./README.md) | **English** | [v2.0.0 Release](https://github.com/Zegel-None/ZoomCockpit/releases/tag/v2.0.0)
+[简体中文](./README.md) | **English** | [v2.0.0 Release](https://github.com/Zegel-None/ZoomCockpit/releases/tag/v2.0.0) | [benchmark evidence](./evidence/) | [remote dev setup](./REMOTE-DEV.md)
 
 **ZoomCockpit** is a **zero-LLM, zero-vector-DB, zero-npm-runtime-dependency** local codebase navigation engine for coding agents. It ships natively for **Google Antigravity**, **OpenAI Codex (Desktop / CLI)**, **DeepSeek Harness (DSH)**, **standard stdio MCP** (Claude Code / Cursor / Windsurf), and **standalone CLI**.
 
