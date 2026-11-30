@@ -941,6 +941,12 @@ export function rankCandidatesRrf(graph, {
     baseScoreByFile.set(file, base);
   }
 
+  let anchorFloorScore = Infinity;
+  for (const a of topAnchors) {
+    const aScore = baseScoreByFile.get(a) || 0;
+    if (aScore > 0 && aScore < anchorFloorScore) anchorFloorScore = aScore;
+  }
+
   const unseenCore = [];
   const unseenAux = [];
   const seenScored = [];
@@ -956,14 +962,15 @@ export function rankCandidatesRrf(graph, {
     const rComp = comp ? comp.rank : null;
     const isPureGraph = !rLex && !rSym && !rSem && !rStruct && Boolean(rGraph || rComp);
 
-    // Unweighted Cormack RRF(k = 60) with parent-anchor monotonicity ceiling on companion bonus
+    // Unweighted Cormack RRF(k = 60) with Top-2 anchor monotonicity ceiling on companion bonus
     const baseScore = baseScoreByFile.get(file) || 0;
     let score = baseScore;
     if (comp) {
       const parentScore = baseScoreByFile.get(comp.parentAnchor) || 0;
-      if (parentScore > baseScore) {
-        const compBonus = 1 / (rrfK + 20 + comp.rank);
-        score = Math.min(baseScore + compBonus, Math.max(baseScore, parentScore - 1e-5 * comp.rank));
+      const ceilingAnchor = Number.isFinite(anchorFloorScore) ? Math.min(parentScore, anchorFloorScore) : parentScore;
+      if (ceilingAnchor > baseScore) {
+        const compBonus = 1 / (rrfK + comp.rank);
+        score = Math.min(baseScore + compBonus, Math.max(baseScore, ceilingAnchor - 1e-5 * comp.rank));
       }
     }
     if (!(score > 0)) continue;

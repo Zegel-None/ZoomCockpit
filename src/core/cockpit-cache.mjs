@@ -35,8 +35,15 @@ function computeEntryBytesRecursive(absPath) {
  * Unified LRU disk cache quota guard (prevents 380GB temp/cache explosion across hundreds of worktree checkouts).
  * Touches the active slot and evicts the least-recently-used unlocked slots when total bytes or slot count exceed limits.
  */
-export function touchAndPruneCacheDir(cacheDir, { activeName = '', force = false } = {}) {
-  if (!cacheDir || !existsSync(cacheDir)) return;
+export function touchAndPruneCacheDir(cacheDir, {
+  activeName = '',
+  force = false,
+  maxEntries = undefined,
+  maxSlots: maxSlotsOpt = undefined,
+  maxBytes: maxBytesOpt = undefined
+} = {}) {
+  const emptyStats = { removed: 0, remainingSlots: 0, totalBytes: 0 };
+  if (!cacheDir || !existsSync(cacheDir)) return emptyStats;
   const now = Date.now();
   if (activeName) {
     const activeAbs = join(cacheDir, activeName);
@@ -47,20 +54,28 @@ export function touchAndPruneCacheDir(cacheDir, { activeName = '', force = false
       }
     } catch { /* ignore touch race */ }
   }
+  const hasExplicitLimits = maxEntries !== undefined || maxSlotsOpt !== undefined || maxBytesOpt !== undefined;
   const lastSweep = LRU_LAST_SWEEP_MS.get(cacheDir) || 0;
-  if (!force && now - lastSweep < 20000) return;
+  if (!force && !hasExplicitLimits && now - lastSweep < 20000) return emptyStats;
   LRU_LAST_SWEEP_MS.set(cacheDir, now);
 
+  const explicitBytes = Number(maxBytesOpt);
   const maxMb = Number(process.env.COCKPIT_MAX_CACHE_MB || 8192);
-  const maxBytes = (Number.isFinite(maxMb) && maxMb > 64 ? maxMb : 8192) * 1024 * 1024;
+  const maxBytes = Number.isFinite(explicitBytes) && explicitBytes > 0
+    ? explicitBytes
+    : (Number.isFinite(maxMb) && maxMb > 64 ? maxMb : 8192) * 1024 * 1024;
+
+  const explicitSlots = Number(maxEntries ?? maxSlotsOpt);
   const maxSlotsRaw = Number(process.env.COCKPIT_MAX_CACHE_SLOTS || 32);
-  const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw >= 4 ? Math.floor(maxSlotsRaw) : 32;
+  const maxSlots = Number.isFinite(explicitSlots) && explicitSlots >= 1
+    ? Math.floor(explicitSlots)
+    : (Number.isFinite(maxSlotsRaw) && maxSlotsRaw >= 4 ? Math.floor(maxSlotsRaw) : 32);
 
   let dirEntries = [];
   try {
     dirEntries = readdirSync(cacheDir, { withFileTypes: true });
   } catch {
-    return;
+    return emptyStats;
   }
 
   const activeLocks = new Set(
@@ -96,9 +111,12 @@ export function touchAndPruneCacheDir(cacheDir, { activeName = '', force = false
     } catch { /* ignore vanished */ }
   }
 
-  if (totalBytes <= maxBytes && slots.length <= maxSlots) return;
+  if (totalBytes <= maxBytes && slots.length <= maxSlots) {
+    return { removed: 0, remainingSlots: slots.length, totalBytes };
+  }
   slots.sort((a, b) => a.mtimeMs - b.mtimeMs);
 
+  let removed = 0;
   let remainingSlots = slots.length;
   for (const slot of slots) {
     if (totalBytes <= maxBytes && remainingSlots <= maxSlots) break;
@@ -111,8 +129,10 @@ export function touchAndPruneCacheDir(cacheDir, { activeName = '', force = false
       }
       totalBytes -= slot.bytes;
       remainingSlots--;
+      removed++;
     } catch { /* ignore open handle on Windows */ }
   }
+  return { removed, remainingSlots, totalBytes };
 }
 
 export function listRootRegularFiles(root) {

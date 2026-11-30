@@ -74,6 +74,7 @@ function collectRgCandidates(rgBin, projectRoot, terms, signals, includeTests, o
 
   return [...rawSet]
     .filter((f) => isRankSourceFile(f, { includeTests }))
+    .sort()
     .slice(0, opts.maxCandidates ?? 600);
 }
 

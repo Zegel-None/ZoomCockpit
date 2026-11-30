@@ -8,6 +8,7 @@ import {
   buildPrecisionContextPack,
   buildTsMonorepoEdges,
   checkLocalModelsStatus,
+  closeAllCbmHandles,
   cmdLocate,
   isRankSourceFile,
   isSecondaryNonCoreFile,
@@ -19,6 +20,11 @@ import {
   scoreBodyBm25,
   touchAndPruneCacheDir
 } from '../src/index.mjs';
+
+function safeRmTemp(dir) {
+  closeAllCbmHandles();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+}
 
 describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
   it('strips GitHub Issue template boilerplate & VSCode system telemetry via purifyIssueQuery while keeping stacktraces', () => {
@@ -80,7 +86,7 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       expect(resDefault.ranked[0].file).toBe('src/suggest_widget.ts');
       expect(resDefault.ranked[1].file).toBe('examples/demo_widget.ts');
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      safeRmTemp(tmp);
     }
   });
 
@@ -137,7 +143,7 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       // Barrel penetration: screen.ts -> @acme/ui-kit (index.ts) -> PopoverAnchor.ts
       expect(edges.some((e) => e.u === screenIdx && e.v === concreteIdx)).toBe(true);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      safeRmTemp(tmp);
     }
   });
 
@@ -221,7 +227,7 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       expect(funcs).toContain('orm/queryset.py:QuerySet._batched_insert');
     } finally {
       db.close();
-      rmSync(tmp, { recursive: true, force: true });
+      safeRmTemp(tmp);
     }
   });
 
@@ -318,18 +324,25 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       expect(pack.text).toContain('Folded Unrelated Sibling Symbols');
 
       // Also verify --context-pack integration via cmdLocate in fallback/compact mode
-      const loc = cmdLocate(tmp, {
-        query: 'VIP20 computeWithholdingRebate',
-        compact: true,
-        contextPack: true,
-        k: 3
-      });
-      expect(loc.exitCode).toBe(0);
-      const parsed = JSON.parse(loc.stdout);
-      expect(parsed.results[0].file).toBe('src/tax-engine.ts');
-      expect(parsed.contextPack?.text).toContain('computeWithholdingRebate');
+      const prevCbm = process.env.COCKPIT_CBM_BIN;
+      try {
+        process.env.COCKPIT_CBM_BIN = 'disabled';
+        const loc = cmdLocate(tmp, {
+          query: 'VIP20 computeWithholdingRebate',
+          compact: true,
+          contextPack: true,
+          k: 3
+        });
+        expect(loc.exitCode).toBe(0);
+        const parsed = JSON.parse(loc.stdout);
+        expect(parsed.results[0].file).toBe('src/tax-engine.ts');
+        expect(parsed.contextPack?.text).toContain('computeWithholdingRebate');
+      } finally {
+        if (prevCbm === undefined) delete process.env.COCKPIT_CBM_BIN;
+        else process.env.COCKPIT_CBM_BIN = prevCbm;
+      }
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      safeRmTemp(tmp);
     }
   });
 
@@ -351,7 +364,7 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       expect(modelCheck.staticEmbed.ready).toBe(false);
       expect(modelCheck.crossReranker.ready).toBe(false);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      safeRmTemp(tmp);
     }
   });
 });

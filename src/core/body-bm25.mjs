@@ -14,8 +14,12 @@ const MAX_QUERY_TERMS = 112;
 const CORMACK_RRF_K = 60;
 const SEEN_EPSILON = 1e-9;
 
-// GitHub / GitLab Issue template boilerplate lines that previously poisoned VSCode `issueReporterMain.ts` (56.5% false top-5)
-const ISSUE_BOILERPLATE_LINE_RE = /^\s*(?:[-*#>\s]*)(?:vs\s*code\s*version|os\s*version|steps\s+to\s+reproduce|does\s+this\s+issue\s+occur\s+when\s+all\s+extensions\s+are\s+disabled|launch\s+with\s+`?code\s+--disable-extensions`?|--disable-extensions|reproduces\s+without\s+extensions|system\s+info|extensions\s*\(\d+\)|a\/b\s+experiments|additional\s+context|environment\s+information|your\s+environment|bug\s+description|describe\s+the\s+bug|expected\s+behaviou?r|actual\s+behaviou?r|screenshots?|version\s+of\s+[a-z0-9_.-]+)\b.*$/i;
+// GitHub / GitLab Issue template boilerplate lines & telemetry blocks that previously poisoned VSCode `issueReporterMain.ts`
+const ISSUE_BOILERPLATE_LINE_RE = /^\s*(?:[-*#>\s]*)(?:vs\s*code\s*version|os\s*version|steps\s+to\s+reproduce|does\s+this\s+issue\s+occur\s+when\s+all\s+extensions\s+are\s+disabled|launch\s+with\s+`?code\s+--disable-extensions`?|--disable-extensions|reproduces\s+without\s+extensions|system\s+info(?:rmation)?|extensions\s*\(\d+\)|a\/b\s+experiments|additional\s+context|environment\s+info(?:rmation)?|your\s+environment|bug\s+description|describe\s+the\s+bug|expected\s+behaviou?r|actual\s+behaviou?r|screenshots?|version\s+of\s+[a-z0-9_.-]+)\b.*$/i;
+const TELEMETRY_SECTION_HEADER_RE = /^\s*(?:#+\s*|\*\*\s*)?(?:vs\s*code\s*version|os\s*version|system\s+info(?:rmation)?|a\/b\s+experiments|extensions\s*\(\d+\)|process\s+info)\s*(?:\*\*)?:?\s*$/i;
+const NON_TELEMETRY_HEADING_RE = /^\s*(?:#{1,6}\s+\S|\*\*[A-Za-z][^*\n]{2,60}\*\*:?\s*$)/;
+const TELEMETRY_LINE_RE = /^\s*(?:[a-z0-9_-]{4,24}:\d{6,14}|(?:cpu|gpu\s+status|memory\s*\(system\)|load\s*\(avg\)|vm|process\s+argv|screen\s+reader|remote)\s*:.+|(?:windows_nt|darwin|linux)\s+(?:x64|x86|arm64|aarch64)\b.*|\d+\.\d+\.\d+(?:-[a-z0-9.]+)?(?:\s*\([^)]+\))?)\s*$/i;
+const STACK_OR_ERROR_LINE_RE = /^\s*(?:at\s+\S+|File\s+"[^"]+",\s+line\s+\d+|Traceback\s+\(most recent call last\):|[A-Z][A-Za-z0-9_.]*(?:Error|Exception|Panic):)/;
 const AUX_NON_CORE_PATH_RE = /(?:^|\/)(?:docs?|documentation|examples?|samples?|sandbox|galleries|benchmarks?|demos?|testdata|third_party|externals?|attic|website|site|fixtures|migrations\/0\d{3}_[^/]*)(?:\/|$)|\.min\.[cm]?js$/i;
 
 export const BODY_STOP_WORDS = new Set([
@@ -38,13 +42,13 @@ export const BODY_STOP_WORDS = new Set([
 
 const CODE_EXT_SET = new Set([
   'py', 'pyi', 'pyx', 'pxd', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'mts', 'cts',
-  'svelte', 'vue', 'astro', 'go', 'rs', 'java', 'kt', 'kts', 'rb', 'php', 'cs',
+  'svelte', 'vue', 'astro', 'go', 'rs', 'java', 'kt', 'kts', 'rb', 'rbw', 'php', 'cs',
   'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'swift', 'scala', 'proto', 'graphql', 'gql', 'sql', 'sh', 'bash', 'cmake'
 ]);
 
 /**
  * BLIZZARD (Rahman & Roy, FSE 2018) Issue Query Purifier:
- * Strips GitHub Issue environment/diagnostic template headers, telemetry tables, and raw HTTP URLs
+ * Strips GitHub Issue environment/diagnostic template headers, VSCode telemetry sections, and raw HTTP URLs
  * while preserving fenced code blocks, stack traces, inline backtick entities, and bilingual descriptions.
  */
 export function purifyIssueQuery(rawQuery) {
@@ -53,13 +57,15 @@ export function purifyIssueQuery(rawQuery) {
   const lines = raw.split(/\r?\n/);
   const kept = [];
   let inFence = false;
-  let skipTelemetrySection = false;
+  let skipDetailsBlock = false;
+  let inTelemetrySection = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
     if (trimmed.startsWith('```')) {
       inFence = !inFence;
+      inTelemetrySection = false;
       kept.push(line);
       continue;
     }
@@ -68,14 +74,25 @@ export function purifyIssueQuery(rawQuery) {
       continue;
     }
     if (/^\s*<details>\s*$/i.test(trimmed) && /system\s+info|extensions|experiments/i.test(lines[i + 1] || '')) {
-      skipTelemetrySection = true;
+      skipDetailsBlock = true;
       continue;
     }
-    if (skipTelemetrySection) {
-      if (/^\s*<\/details>\s*$/i.test(trimmed)) skipTelemetrySection = false;
+    if (skipDetailsBlock) {
+      if (/^\s*<\/details>\s*$/i.test(trimmed)) skipDetailsBlock = false;
       continue;
     }
-    if (ISSUE_BOILERPLATE_LINE_RE.test(trimmed)) continue;
+    if (TELEMETRY_SECTION_HEADER_RE.test(trimmed)) {
+      inTelemetrySection = true;
+      continue;
+    }
+    if (inTelemetrySection) {
+      if (NON_TELEMETRY_HEADING_RE.test(trimmed) || STACK_OR_ERROR_LINE_RE.test(line)) {
+        inTelemetrySection = false;
+      } else {
+        continue;
+      }
+    }
+    if (ISSUE_BOILERPLATE_LINE_RE.test(trimmed) || TELEMETRY_LINE_RE.test(trimmed)) continue;
     // Strip markdown separator rows and raw HTTP URLs that inject repo/org tokens
     if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
     const urlCleaned = line.replace(/https?:\/\/[^\s)>\]"']+/gi, ' ');
@@ -409,17 +426,17 @@ export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
           protectedTerms: signals.entityWhole
         });
         if (expandedRes.rawByFile.size > 0) {
-          // Fuse initial pass and RM3-expanded pass via unweighted Cormack RRF(k=60)
-          const r1Order = [...ftsRes.rawByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-          const r2Order = [...expandedRes.rawByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-          const r1Map = new Map(r1Order.map(([f], i) => [f, i + 1]));
-          const r2Map = new Map(r2Order.map(([f], i) => [f, i + 1]));
+          // Lavrenko-Croft linear interpolation (lambda = 0.70 original query, 0.30 RM3 expansion) preserves continuous BM25 ratios
+          let maxInit = 0;
+          let maxExp = 0;
+          for (const v of ftsRes.rawByFile.values()) if (v > maxInit) maxInit = v;
+          for (const v of expandedRes.rawByFile.values()) if (v > maxExp) maxExp = v;
+          const expScale = maxInit > 0 && maxExp > 0 ? (maxInit / maxExp) : 1;
           const mergedRaw = new Map();
-          for (const f of new Set([...r1Map.keys(), ...r2Map.keys()])) {
-            let rrf = 0;
-            if (r1Map.has(f)) rrf += 1 / (CORMACK_RRF_K + r1Map.get(f));
-            if (r2Map.has(f)) rrf += 1 / (CORMACK_RRF_K + r2Map.get(f));
-            mergedRaw.set(f, rrf + (ftsRes.rawByFile.get(f) || 0) * 1e-7);
+          for (const f of new Set([...ftsRes.rawByFile.keys(), ...expandedRes.rawByFile.keys()])) {
+            const sInit = ftsRes.rawByFile.get(f) || 0;
+            const sExp = (expandedRes.rawByFile.get(f) || 0) * expScale;
+            mergedRaw.set(f, 0.70 * sInit + 0.30 * sExp);
           }
           const mergedFuncs = new Map(expandedRes.functionsByFile);
           for (const [f, syms] of ftsRes.functionsByFile.entries()) {

@@ -6,11 +6,11 @@ import { join, resolve } from 'node:path';
 import { sha256 } from '../shared/hash.mjs';
 import { CK_CACHE_SCHEMA, touchAndPruneCacheDir } from './cockpit-cache.mjs';
 
-const FTS_ENGINE_VERSION = 'zc-fts5-v6';
+const FTS_ENGINE_VERSION = 'zc-fts5-v7';
 const FTS_MEM_HANDLES = new Map();
 const FTS_MEM_MAX = 8;
 const MAX_INDEX_FILE_BYTES = 524288; // 512 KB covers large modules like Django query.py without OOM on minified bundles
-const BM25_PLUS_DELTA = 1.0; // Lv & Zhai (CIKM 2011) lower-bound term presence constant
+const BM25_PLUS_DELTA = 0.15; // Lv & Zhai (CIKM 2011) lower-bound term presence constant for large multi-file repos
 const CORMACK_RRF_K = 60;
 
 const LITE_CLASS_RE = /^(\s*)(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|internal|abstract|final|sealed|open|data|partial|static)\s+)*(?:class|struct|interface|trait|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/;
@@ -300,7 +300,9 @@ function loadCbmSymbolsByFile(handle, files) {
 }
 
 function initFtsSchema(db) {
-  // BLUiR (ASE 2013) 4-field homogeneous file table + separate AST passage table (`symbols_fts`)
+  // Saha et al. (ASE 2013) BLUiR with independent per-zone length normalization:
+  // `struct_fts` (path + types + callables) and `body_fts` (code_body + doc_comments) are separate single-column
+  // FTS5 tables so large code bodies never inflate `avgdl`/`dl` of structural class & method declarations.
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_meta (
       id INTEGER PRIMARY KEY,
@@ -310,11 +312,12 @@ function initFtsSchema(db) {
       sym_count INTEGER NOT NULL DEFAULT 0,
       is_sentinel INTEGER NOT NULL DEFAULT 0
     );
-    CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-      path_types,
-      callables,
-      code_body,
-      doc_comments,
+    CREATE VIRTUAL TABLE IF NOT EXISTS struct_fts USING fts5(
+      tokens,
+      tokenize = 'unicode61 tokenchars ''_'''
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS body_fts USING fts5(
+      tokens,
       tokenize = 'unicode61 tokenchars ''_'''
     );
     CREATE TABLE IF NOT EXISTS sym_chunks (
@@ -334,7 +337,8 @@ function initFtsSchema(db) {
     );
   `);
   try {
-    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS files_vocab USING fts5vocab(files_fts, 'row');");
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS body_vocab USING fts5vocab(body_fts, 'row');");
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS struct_vocab USING fts5vocab(struct_fts, 'row');");
   } catch {
     // Fallback gracefully if a custom SQLite build omits fts5vocab
   }
@@ -344,10 +348,14 @@ function ensurePaddingSentinels(db) {
   const fRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_meta WHERE is_sentinel = 1').get();
   if (Number(fRow?.cnt || 0) < 4) {
     const insFile = db.prepare('INSERT OR IGNORE INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 0, 0, 0, 1)');
-    const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
+    const insStructFts = db.prepare('INSERT INTO struct_fts (rowid, tokens) VALUES (?, ?)');
+    const insBodyFts = db.prepare('INSERT INTO body_fts (rowid, tokens) VALUES (?, ?)');
     for (let i = 0; i < 4; i++) {
       const r = insFile.run(`__sentinel_file_${i}__`);
-      if (r.changes > 0) insFileFts.run(r.lastInsertRowid, '__zc_inert_sentinel__', '', '__zc_inert_sentinel__', '');
+      if (r.changes > 0) {
+        insStructFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+        insBodyFts.run(r.lastInsertRowid, '__zc_inert_sentinel__');
+      }
     }
   }
   const sRow = db.prepare('SELECT COUNT(*) AS cnt FROM sym_chunks WHERE is_sentinel = 1').get();
@@ -508,10 +516,12 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
   if (staleFiles.length === 0) return;
 
   const cbmSymsByFile = loadCbmSymbolsByFile(handle, staleFiles.map((s) => s.file));
-  const delFileFts = db.prepare('DELETE FROM files_fts WHERE rowid = ?');
+  const delStructFts = db.prepare('DELETE FROM struct_fts WHERE rowid = ?');
+  const delBodyFts = db.prepare('DELETE FROM body_fts WHERE rowid = ?');
   const delFileMeta = db.prepare('DELETE FROM file_meta WHERE id = ?');
   const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, ?, ?, ?, 0)');
-  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
+  const insStructFts = db.prepare('INSERT INTO struct_fts (rowid, tokens) VALUES (?, ?)');
+  const insBodyFts = db.prepare('INSERT INTO body_fts (rowid, tokens) VALUES (?, ?)');
 
   const selSymIds = db.prepare('SELECT id FROM sym_chunks WHERE file = ?');
   const delSymFts = db.prepare('DELETE FROM symbols_fts WHERE rowid = ?');
@@ -525,7 +535,8 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
   try {
     for (const item of staleFiles) {
       if (item.prevId !== null) {
-        delFileFts.run(item.prevId);
+        delStructFts.run(item.prevId);
+        delBodyFts.run(item.prevId);
         delFileMeta.run(item.prevId);
       }
       for (const oldSym of selSymIds.all(item.file)) {
@@ -544,7 +555,10 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
       const bluir = buildSinglePassBluirFields(item.file, lines, spans, tokenizeFn);
 
       const fileRow = insFileMeta.run(item.file, item.mtimeMs, item.size, spans.length);
-      insFileFts.run(fileRow.lastInsertRowid, bluir.pathTypes, bluir.callables, bluir.codeBody, bluir.docComments);
+      const structTokens = [bluir.pathTypes, bluir.callables].filter(Boolean).join(' ');
+      const bodyTokens = [bluir.codeBody, bluir.docComments].filter(Boolean).join(' ');
+      insStructFts.run(fileRow.lastInsertRowid, structTokens);
+      insBodyFts.run(fileRow.lastInsertRowid, bodyTokens);
 
       for (const sp of spans) {
         const sLine = Math.max(1, Math.min(lines.length || 1, sp.startLine));
@@ -582,7 +596,8 @@ function buildEphemeralHeadersDb(files, fileHeaders, tokenizeFn) {
   initFtsSchema(db);
   ensurePaddingSentinels(db);
   const insFileMeta = db.prepare('INSERT INTO file_meta (file, mtime_ms, size, sym_count, is_sentinel) VALUES (?, 1, 1, 0, 0)');
-  const insFileFts = db.prepare('INSERT INTO files_fts (rowid, path_types, callables, code_body, doc_comments) VALUES (?, ?, ?, ?, ?)');
+  const insStructFts = db.prepare('INSERT INTO struct_fts (rowid, tokens) VALUES (?, ?)');
+  const insBodyFts = db.prepare('INSERT INTO body_fts (rowid, tokens) VALUES (?, ?)');
   for (const file of files) {
     const hdr = fileHeaders instanceof Map
       ? String(fileHeaders.get(file) || '')
@@ -590,7 +605,8 @@ function buildEphemeralHeadersDb(files, fileHeaders, tokenizeFn) {
     const pathToks = buildTokenStream(tokenizeFn, file);
     const hdrToks = buildTokenStream(tokenizeFn, hdr);
     const r = insFileMeta.run(file);
-    insFileFts.run(r.lastInsertRowid, pathToks, '', hdrToks, hdrToks);
+    insStructFts.run(r.lastInsertRowid, pathToks);
+    insBodyFts.run(r.lastInsertRowid, hdrToks);
   }
   return db;
 }
@@ -607,9 +623,13 @@ function loadCorpusTermDfMap(db, terms) {
     totalDocs = Math.max(1, Number(cntRow?.cnt || 1));
     if (terms.length > 0) {
       const placeholders = terms.map(() => '?').join(',');
-      const rows = db.prepare(`SELECT term, doc FROM files_vocab WHERE term IN (${placeholders})`).all(...terms);
-      for (const r of rows) {
-        dfMap.set(String(r.term), Math.max(0, Number(r.doc || 0)));
+      for (const vocabTbl of ['body_vocab', 'struct_vocab']) {
+        const rows = db.prepare(`SELECT term, doc FROM ${vocabTbl} WHERE term IN (${placeholders})`).all(...terms);
+        for (const r of rows) {
+          const key = String(r.term);
+          const docCnt = Math.max(0, Number(r.doc || 0));
+          if (docCnt > (dfMap.get(key) || 0)) dfMap.set(key, docCnt);
+        }
       }
     }
   } catch {
@@ -711,57 +731,80 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
     const fileSet = new Set(files);
     const matchExpr = cleanTerms.map((t) => `"${t.term}"`).join(' OR ');
 
-    // 1. BLUiR 4-field BM25 + Lv & Zhai BM25+(delta=1.0) lower-bounding against long-file over-penalization
-    const queryFilesSql = `
-      SELECT
-        m.file AS file,
-        files_fts.path_types || ' ' || files_fts.callables || ' ' || files_fts.code_body || ' ' || files_fts.doc_comments AS tokenText,
-        -bm25(files_fts, 2.0, 2.0, 1.0, 1.0) AS score
-      FROM files_fts
-      JOIN file_meta m ON m.id = files_fts.rowid
-      WHERE files_fts MATCH ? AND m.is_sentinel = 0
-      ORDER BY bm25(files_fts, 2.0, 2.0, 1.0, 1.0) ASC, m.file ASC
+    // 1. Independent BLUiR Structural (`struct_fts`) + Body/Doc (`body_fts`) Okapi BM25 queries
+    const queryStructSql = `
+      SELECT m.file AS file, struct_fts.tokens AS tokenText, -bm25(struct_fts) AS score
+      FROM struct_fts
+      JOIN file_meta m ON m.id = struct_fts.rowid
+      WHERE struct_fts MATCH ? AND m.is_sentinel = 0
+      ORDER BY bm25(struct_fts) ASC, m.file ASC
       LIMIT 1500
     `;
-    let fileRows = db.prepare(queryFilesSql).all(matchExpr);
+    const queryBodySql = `
+      SELECT m.file AS file, body_fts.tokens AS tokenText, -bm25(body_fts) AS score
+      FROM body_fts
+      JOIN file_meta m ON m.id = body_fts.rowid
+      WHERE body_fts MATCH ? AND m.is_sentinel = 0
+      ORDER BY bm25(body_fts) ASC, m.file ASC
+      LIMIT 1500
+    `;
+    let structRows = db.prepare(queryStructSql).all(matchExpr);
+    let bodyRows = db.prepare(queryBodySql).all(matchExpr);
 
-    // Zero-candidate prefix fallback: only fires when exact token MATCH returned 0 in-pool files
-    if (!fileRows.some((r) => fileSet.has(r.file))) {
+    // Zero-candidate prefix fallback: only fires when exact token MATCH returned 0 in-pool files across both zones
+    if (!structRows.some((r) => fileSet.has(r.file)) && !bodyRows.some((r) => fileSet.has(r.file))) {
       const prefixTerms = cleanTerms.filter((t) => !t.isCjkGram && /^[a-z0-9_]{4,}$/i.test(t.term)).slice(0, 16);
       if (prefixTerms.length > 0) {
         const prefixExpr = prefixTerms.map((t) => `"${t.term.slice(0, Math.max(4, t.term.length - 2))}"*`).join(' OR ');
         try {
-          fileRows = db.prepare(queryFilesSql).all(prefixExpr);
+          structRows = db.prepare(queryStructSql).all(prefixExpr);
+          bodyRows = db.prepare(queryBodySql).all(prefixExpr);
         } catch { /* ignore prefix syntax edge cases */ }
       }
     }
 
     const bluirScoreByFile = new Map();
+    const tokenTextByFile = new Map();
+    for (const r of structRows) {
+      if (!fileSet.has(r.file)) continue;
+      const s = Number(r.score || 0);
+      if (s > 0) {
+        bluirScoreByFile.set(r.file, (bluirScoreByFile.get(r.file) || 0) + s);
+        tokenTextByFile.set(r.file, String(r.tokenText || ''));
+      }
+    }
+    for (const r of bodyRows) {
+      if (!fileSet.has(r.file)) continue;
+      const s = Number(r.score || 0);
+      if (s > 0) {
+        bluirScoreByFile.set(r.file, (bluirScoreByFile.get(r.file) || 0) + s);
+        const prevTxt = tokenTextByFile.get(r.file) || '';
+        tokenTextByFile.set(r.file, prevTxt ? `${prevTxt} ${r.tokenText || ''}` : String(r.tokenText || ''));
+      }
+    }
+
     const matchedTermsSetByFile = new Map();
     const nonGramTerms = cleanTerms.filter((t) => !t.isCjkGram).map((t) => t.term);
+    const applyBm25PlusFloor = !hasSyntheticHeaders && files.length >= 25;
 
-    for (const r of fileRows) {
-      if (!fileSet.has(r.file)) continue;
-      let score = Number(r.score || 0);
-      if (!(score > 0)) continue;
-      if (nonGramTerms.length > 0) {
-        const padded = ` ${String(r.tokenText || '')} `;
+    if (nonGramTerms.length > 0) {
+      for (const [file, baseScore] of bluirScoreByFile.entries()) {
+        const padded = ` ${tokenTextByFile.get(file) || ''} `;
         const hitList = [];
         let bm25PlusLowerBound = 0;
         for (const t of nonGramTerms) {
           if (padded.includes(` ${t} `)) {
-            bm25PlusLowerBound += BM25_PLUS_DELTA * (idfByTerm.get(t) || 1);
+            if (applyBm25PlusFloor) bm25PlusLowerBound += BM25_PLUS_DELTA * (idfByTerm.get(t) || 1);
             if (hitList.length < 10) hitList.push(t);
           }
         }
-        score += bm25PlusLowerBound;
-        if (hitList.length > 0) matchedTermsSetByFile.set(r.file, hitList);
+        if (bm25PlusLowerBound > 0) bluirScoreByFile.set(file, baseScore + bm25PlusLowerBound);
+        if (hitList.length > 0) matchedTermsSetByFile.set(file, hitList);
       }
-      bluirScoreByFile.set(r.file, score);
     }
 
-    // 2. Metzler & Croft SDM Sequential Proximity channel via native FTS5 `NEAR(t1 t2, 8)`
-    const nearRankByFile = new Map();
+    // 2. Metzler & Croft SDM Sequential Proximity boost via native FTS5 `NEAR(t1 t2, 8)`
+    const nearScoreByFile = new Map();
     if (!hasSyntheticHeaders && nonGramTerms.length >= 2) {
       const nearClauses = [];
       for (let i = 0; i < Math.min(nonGramTerms.length - 1, 6); i++) {
@@ -774,17 +817,17 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
       if (nearClauses.length > 0) {
         try {
           const nearRows = db.prepare(`
-            SELECT m.file AS file
-            FROM files_fts
-            JOIN file_meta m ON m.id = files_fts.rowid
-            WHERE files_fts MATCH ? AND m.is_sentinel = 0
-            ORDER BY bm25(files_fts, 2.0, 2.0, 1.0, 1.0) ASC, m.file ASC
+            SELECT m.file AS file, -bm25(body_fts) AS score
+            FROM body_fts
+            JOIN file_meta m ON m.id = body_fts.rowid
+            WHERE body_fts MATCH ? AND m.is_sentinel = 0
+            ORDER BY bm25(body_fts) ASC, m.file ASC
             LIMIT 200
           `).all(nearClauses.join(' OR '));
-          let nr = 1;
           for (const row of nearRows) {
-            if (fileSet.has(row.file) && !nearRankByFile.has(row.file)) {
-              nearRankByFile.set(row.file, nr++);
+            const ns = Number(row.score || 0);
+            if (fileSet.has(row.file) && ns > 0 && !nearScoreByFile.has(row.file)) {
+              nearScoreByFile.set(row.file, ns * 0.5);
             }
           }
         } catch { /* ignore NEAR parse edge cases */ }
@@ -793,7 +836,7 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
 
     // 3. Homogeneous AST symbol passage Okapi BM25 (`symbols_fts`) for function-level localization & Callan MaxP
     const functionsByFile = new Map();
-    const maxPassageRankByFile = new Map();
+    const maxPassageScoreByFile = new Map();
     if (!hasSyntheticHeaders) {
       const symRows = db.prepare(`
         SELECT
@@ -835,45 +878,28 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
         }
       }
 
-      const maxPList = [];
       for (const [file, symMap] of symMapByFile.entries()) {
         const sortedSyms = [...symMap.values()].sort(
           (a, b) => b.score - a.score || a.startLine - b.startLine || a.name.localeCompare(b.name)
         );
         functionsByFile.set(file, sortedSyms);
-        if (sortedSyms[0]) maxPList.push({ file, score: sortedSyms[0].score });
-      }
-      maxPList.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file));
-      for (let i = 0; i < maxPList.length; i++) {
-        maxPassageRankByFile.set(maxPList[i].file, i + 1);
+        if (sortedSyms[0]) maxPassageScoreByFile.set(file, sortedSyms[0].score);
       }
     }
 
-    // Fuse BLUiR BM25+, MaxP AST passage rank, and SDM NEAR() proximity via unweighted RRF(k=60) when multi-evidence exists,
-    // or preserve exact continuous BM25+ score on single-channel / synthetic-header queries.
+    // Combine continuous BLUiR zone BM25+, Callan MaxP AST passage BM25, and SDM NEAR() BM25 so TF/length
+    // discrimination and proportional PPR seeding remain continuous (Cormack RRF is applied across channels in cbm-rank).
     const rawByFile = new Map();
-    if (nearRankByFile.size === 0 && maxPassageRankByFile.size === 0) {
-      for (const [f, s] of bluirScoreByFile.entries()) rawByFile.set(f, s);
-    } else {
-      const bluirOrder = [...bluirScoreByFile.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-      const bluirRank = new Map(bluirOrder.map(([f], i) => [f, i + 1]));
-      const allHitFiles = new Set([
-        ...bluirRank.keys(),
-        ...maxPassageRankByFile.keys(),
-        ...nearRankByFile.keys()
-      ]);
-      for (const f of allHitFiles) {
-        let rrf = 0;
-        const rB = bluirRank.get(f);
-        const rP = maxPassageRankByFile.get(f);
-        const rN = nearRankByFile.get(f);
-        if (rB) rrf += 1 / (CORMACK_RRF_K + rB);
-        if (rP) rrf += 1 / (CORMACK_RRF_K + rP);
-        if (rN) rrf += 1 / (CORMACK_RRF_K + rN);
-        // Tiny deterministic tie-breaker from continuous BM25+ preserves strict within-rank ordering
-        const tieEps = (bluirScoreByFile.get(f) || 0) * 1e-7;
-        rawByFile.set(f, rrf + tieEps);
-      }
+    const allHitFiles = new Set([
+      ...bluirScoreByFile.keys(),
+      ...maxPassageScoreByFile.keys(),
+      ...nearScoreByFile.keys()
+    ]);
+    for (const f of allHitFiles) {
+      const total = (bluirScoreByFile.get(f) || 0)
+        + (maxPassageScoreByFile.get(f) || 0)
+        + (nearScoreByFile.get(f) || 0);
+      if (total > 0) rawByFile.set(f, total);
     }
 
     return { rawByFile, functionsByFile, matchedTerms: matchedTermsSetByFile, idfByTerm };

@@ -135,7 +135,7 @@ function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   cbmCloseStaleHandlesForRoot(root);
   mkdirSync(slotDir, { recursive: true });
   const cliArgs = ['cli', '--quiet', 'index_repository', JSON.stringify({ repo_path: root })];
-  const opts = { cwd: root, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', windowsHide: true };
+  const opts = { cwd: slotDir, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', windowsHide: true };
   const maxIndexMs = resolveCbmIndexTimeoutMs();
   const index = () => {
     const remaining = deadline - performance.now();
