@@ -128,10 +128,15 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const zc = await import(pathToFileURL(process.argv[1]).href);
-const { dispatchCockpitCommand, openCbmGraphHandle, closeAllCbmHandles } = zc;
+const {
+  dispatchCockpitCommandAsync,
+  openCbmGraphHandle,
+  closeAllCbmHandles,
+  checkLocalModelsStatus,
+} = zc;
 
 const req = JSON.parse(readFileSync(0, 'utf8'));
-const { repoDir, instances, indexTimeoutMs = 300000 } = req;
+const { repoDir, instances, indexTimeoutMs = 300000, mode = 'auto' } = req;
 
 let handle = null;
 let coldIndexMs = 0;
@@ -160,19 +165,28 @@ const out = [];
 for (const inst of instances) {
   const t0 = performance.now();
   try {
-    const loc = dispatchCockpitCommand(
-      ['locate', '--compact', '--k', '10', '--budget', '4000', '--', String(inst.query || '')],
-      repoDir
-    );
+    const argv = ['locate', '--compact', '--k', '10', '--budget', '4000'];
+    if (mode === 'zero-model') argv.push('--zero-model');
+    else if (mode === 'no-rerank') argv.push('--no-rerank');
+    argv.push('--', String(inst.query || ''));
+    const loc = await dispatchCockpitCommandAsync(argv, repoDir);
     const locateMs = performance.now() - t0;
     let files = [];
     let status = null;
+    let emptyReason = null;
+    let reranked = false;
+    let semanticModel = null;
+    let rerankModel = null;
     let total = null;
     let parseError = null;
     if (loc && loc.stdout) {
       try {
         const body = JSON.parse(loc.stdout);
         status = body.status ?? null;
+        emptyReason = body.emptyReason ?? null;
+        reranked = Boolean(body.reranked);
+        semanticModel = body.semanticModel || null;
+        rerankModel = body.rerankModel || null;
         total = body.total ?? null;
         files = (body.results || [])
           .map((r) => String(r.file || '').replace(/\\/g, '/'))
@@ -187,6 +201,10 @@ for (const inst of instances) {
       ok: Boolean(loc && loc.exitCode === 0 && !parseError),
       exit_code: loc ? loc.exitCode : null,
       status,
+      empty_reason: emptyReason,
+      reranked,
+      semantic_model: semanticModel,
+      rerank_model: rerankModel,
       total,
       locate_ms: Number(locateMs.toFixed(2)),
       files,
@@ -199,6 +217,10 @@ for (const inst of instances) {
       ok: false,
       exit_code: null,
       status: null,
+      empty_reason: null,
+      reranked: false,
+      semantic_model: null,
+      rerank_model: null,
       total: null,
       locate_ms: Number((performance.now() - t0).toFixed(2)),
       files: [],
@@ -208,9 +230,11 @@ for (const inst of instances) {
   }
 }
 
+const modelsReady = mode === 'zero-model' ? false : Boolean(checkLocalModelsStatus?.()?.ready);
 try { closeAllCbmHandles(); } catch {}
 console.log(JSON.stringify({
   cbm_available: Boolean(handle),
+  local_models_ready: modelsReady,
   cold_index_ms: Number(coldIndexMs.toFixed(2)),
   cbm_error: cbmError,
   total_prod_files: totalProdFiles,
@@ -767,8 +791,11 @@ def run_locate_group(args, work_dir: Path, payload_instances):
             "NO_COLOR": "1",
         }
     )
+    if args.mode == "zero-model":
+        env["COCKPIT_LOCAL_MODELS"] = "0"
     payload = {
         "repoDir": str(work_dir),
+        "mode": args.mode,
         "instances": payload_instances,
         "indexTimeoutMs": max(1, args.index_timeout_s) * 1000,
     }
@@ -876,6 +903,13 @@ def parse_args(argv=None):
     parser.add_argument("--keep-runtime", action="store_true", help="keep CBM runtime dirs (debug)")
     parser.add_argument("--plan-only", action="store_true", help="write sample.jsonl/plan.json and exit before checkouts")
     parser.add_argument("--hf-cache", type=Path, default=None)
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "full", "no-rerank", "zero-model"),
+        default="auto",
+        help="Execution mode: full (require ONNX dual models), auto, no-rerank, or zero-model",
+    )
+    parser.add_argument("--require-models", action="store_true", help="Fail fast if local ONNX dual models are not ready")
     args = parser.parse_args(argv)
     args.langs = [lang.strip().lower() for lang in args.langs.split(",") if lang.strip()]
     unknown = [lang for lang in args.langs if lang not in CATALOG]
@@ -925,9 +959,35 @@ def main(argv=None):
     def log(message):
         print(message, flush=True)
 
-    log(f"Multi-SWE-bench derived localization | langs={args.langs} per_lang={args.per_lang} seed={args.seed}")
+    log(f"Multi-SWE-bench derived localization | mode={args.mode} langs={args.langs} per_lang={args.per_lang} seed={args.seed}")
     log(f"cockpit={args.cockpit}")
     log(f"repos={args.repos_dir} index_cache={args.index_cache} hf={args.hf_cache}")
+
+    if not args.plan_only:
+        pf_proc = sp.run(
+            ["node", str(args.cockpit.resolve() / "bin" / "zoom-cockpit.mjs"), "setup", "--check", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            env={**os.environ, "COCKPIT_CBM_BIN": str(args.cbm.resolve())},
+        )
+        try:
+            pf_json = json.loads(pf_proc.stdout or "{}")
+        except json.JSONDecodeError:
+            pf_json = {}
+        smoke_ok = True if pf_json.get("smokeTest") is None else bool(pf_json["smokeTest"].get("ok"))
+        models_ready = bool(pf_json.get("modelsReady")) and smoke_ok
+        log(
+            f"=== ZoomCockpit v3.0 Multi-SWE Preflight === mode={args.mode} | "
+            f"cbm_installed={pf_json.get('installed')} | onnx_models_ready={models_ready} | smoke={pf_json.get('smokeTest')}"
+        )
+        if not args.cbm.is_file():
+            raise SystemExit(f"FATAL: CBM binary not found at {args.cbm}. Run: node bin/zoom-cockpit.mjs setup")
+        if (args.require_models or args.mode == "full") and not models_ready:
+            raise SystemExit(
+                f"FATAL: --mode {args.mode} / --require-models requested, but local ONNX dual models are NOT ready.\n"
+                f"Fix: run `npm install && node bin/zoom-cockpit.mjs setup`."
+            )
 
     rng = random.Random(args.seed)
     plans = {}
@@ -1095,6 +1155,7 @@ def main(argv=None):
                 "group_extract_ms": stats.get("extract_ms", 0.0),
                 "cold_index_ms": result.get("cold_index_ms"),
                 "cbm_available": bool(result.get("cbm_available")),
+                "local_models_ready": bool(result.get("local_models_ready")),
                 "group_instances": len(rows),
             })
             found = by_id.get(row["instance_id"])
@@ -1106,6 +1167,10 @@ def main(argv=None):
                     "ok": bool(found.get("ok")),
                     "exit_code": found.get("exit_code"),
                     "status": found.get("status"),
+                    "empty_reason": found.get("empty_reason"),
+                    "reranked": bool(found.get("reranked")),
+                    "semantic_model": found.get("semantic_model"),
+                    "rerank_model": found.get("rerank_model"),
                     "locate_total": found.get("total"),
                     "locate_ms": found.get("locate_ms"),
                     "top10": found.get("files", [])[:10],
@@ -1284,12 +1349,17 @@ def main(argv=None):
             "examples": gold_examples,
         },
         "coverage": {
+            "mode": args.mode,
             "selected": len(samples),
             "cases": len(cases),
             "checkouts_ok": sum(1 for run in repo_runs if run.get("checkout_ok")),
             "locate_ok": sum(1 for case in cases if case["ok"]),
             "scored": len(all_records),
             "cbm_ready_snapshots": sum(1 for run in repo_runs if run.get("cbm_available")),
+            "local_models_ready_cases": sum(1 for case in cases if case.get("local_models_ready")),
+            "semantic_recall_cases": sum(1 for case in cases if case.get("semantic_model")),
+            "reranked_cases": sum(1 for case in cases if case.get("reranked")),
+            "empty_reasons": dict(Counter(case.get("empty_reason") or "unknown" for case in cases if not case["ok"])),
         },
         "timing": timing,
         "disk": disk,

@@ -178,25 +178,47 @@ export function parseMultiLangStackFrames(rawText) {
   return frames;
 }
 
+const MANIFEST_AND_CONFIG_EXT_SET = new Set([
+  ...CODE_EXT_SET,
+  'toml', 'yaml', 'yml', 'json', 'xml', 'gradle', 'properties', 'ini', 'cfg', 'conf',
+  'md', 'rst', 'css', 'scss', 'less', 'html', 'glsl', 'wgsl', 'mk'
+]);
+
+const EXACT_MANIFEST_BASENAMES = new Set([
+  'pyproject.toml', 'cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts',
+  'settings.gradle', 'settings.gradle.kts', 'cmakelists.txt', 'makefile', 'dockerfile',
+  'package.json', 'tsconfig.json', 'tsconfig.base.json', 'jsconfig.json',
+  'requirements.txt', 'setup.cfg', 'tox.ini'
+]);
+
 export function extractExplicitPathsAndBasenames(rawText) {
   const raw = String(rawText || '');
   const explicitPaths = new Set();
   const basenames = new Set();
 
-  for (const m of raw.matchAll(/(?:^|[\s"'`(\[=:,])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.([A-Za-z0-9]{1,8}))(?=[\s"'`)\],:;]|$)/g)) {
+  for (const m of raw.matchAll(/(?:^|[\s"'`(\[=:,])((?:[A-Za-z0-9_.-]+\/)+([A-Za-z0-9_.-]+))(?=[\s"'`)\],:;]|$)/g)) {
     const idx = m.index ?? 0;
     const prefix = raw.slice(Math.max(0, idx - 8), idx + 2);
     if (/https?:\/\/?$/i.test(prefix)) continue;
-    if (!CODE_EXT_SET.has(m[2].toLowerCase())) continue;
+    const fileBase = m[2].toLowerCase();
+    const dot = fileBase.lastIndexOf('.');
+    const ext = dot > 0 ? fileBase.slice(dot + 1) : '';
+    if (!MANIFEST_AND_CONFIG_EXT_SET.has(ext) && !EXACT_MANIFEST_BASENAMES.has(fileBase)) continue;
     const norm = normalizeStackFilePath(m[1]);
     if (norm) explicitPaths.add(norm.toLowerCase());
   }
 
-  for (const m of raw.matchAll(/\b([A-Za-z0-9_.-]+\.([A-Za-z0-9]{1,8}))\b/g)) {
-    const ext = m[2].toLowerCase();
-    if (!CODE_EXT_SET.has(ext)) continue;
+  for (const m of raw.matchAll(/\b([A-Za-z0-9_.-]+\.([A-Za-z0-9]{1,10}))\b/g)) {
     const base = m[1].toLowerCase();
-    if (!GENERIC_BASENAMES.has(base) && base.length >= 5) basenames.add(base);
+    const ext = m[2].toLowerCase();
+    if (!MANIFEST_AND_CONFIG_EXT_SET.has(ext) && !EXACT_MANIFEST_BASENAMES.has(base)) continue;
+    if (EXACT_MANIFEST_BASENAMES.has(base) || (!GENERIC_BASENAMES.has(base) && base.length >= 5)) {
+      basenames.add(base);
+    }
+  }
+
+  for (const m of raw.matchAll(/(?:^|[\s"'`(/])(Dockerfile|Makefile|CMakeLists\.txt)(?=[\s"'`).,:;]|$)/g)) {
+    basenames.add(m[1].toLowerCase());
   }
 
   return {

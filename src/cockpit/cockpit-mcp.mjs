@@ -334,8 +334,10 @@ function buildZoomOrImpactArgv(baseCmd, rawName, args) {
 }
 
 function formatDispatchResult(res) {
+  const trimmedOut = typeof res.stdout === 'string' ? res.stdout.trim() : '';
+  const isJsonStdout = trimmedOut.startsWith('{') && trimmedOut.endsWith('}');
   const firstErr = res.stderr ? res.stderr.split('\n')[0] : '';
-  const appendErr = res.stderr && firstErr && !res.stdout?.includes(firstErr);
+  const appendErr = !isJsonStdout && res.stderr && firstErr && !res.stdout?.includes(firstErr);
   const text = res.stdout ? (appendErr ? `${res.stdout}\n${res.stderr}` : res.stdout) : (res.stderr || '命令执行失败');
   return { content: [{ type: 'text', text }], ...(res.exitCode !== 0 ? { isError: true } : {}) };
 }

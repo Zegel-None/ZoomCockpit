@@ -5,7 +5,7 @@ import {
   getSeedMeta, isLocalModelsRuntimeEnabled, listAnchorNeighborhood, loadRankGraph,
   openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesLocal,
   rerankCandidatesWithApi, resolveLocateCbmTimeoutMs, resolveRerankerConfig, scoreSeeds,
-  scoreSymbolSeeds, searchRepoStaticSemantic, searchWithRgFallback
+  scoreSymbolSeeds, searchRepoStaticSemantic, searchWithRgFallback, tokenizeRankQuery
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
@@ -97,13 +97,69 @@ function clRenderLocateText(header, blocks, omitted, safeQuery, budget, footerLi
   return parts.join('\n');
 }
 
-function clNoSeedResponse(query, json) {
-  const suggestion = '请补充具体模块名、符号名或功能关键词（避免仅使用通用停用词）。';
-  const msg = `未命中任何种子词：${query}\n建议：${suggestion}`;
-  if (!json) return { exitCode: 1, stdout: msg };
+function clClassifyEmptyReason(query, signals) {
+  const modelStatus = checkLocalModelsStatus();
+  const hasPath = Boolean(
+    signals?.explicitPaths?.length || signals?.stackFiles?.length || signals?.basenames?.length
+  );
+  const terms = tokenizeRankQuery(query);
+  if (terms.length === 0 && !hasPath) {
+    return {
+      emptyReason: 'query_no_indexable_tokens',
+      localModelsReady: Boolean(modelStatus.ready),
+      suggestion: '查询仅包含停用词或过短字符，请补充模块名、符号名、文件名或功能关键词。'
+    };
+  }
+  if (signals?.hasCjk && !modelStatus.staticEmbed?.ready) {
+    return {
+      emptyReason: 'cross_lingual_needs_models',
+      localModelsReady: false,
+      suggestion: '检测到跨语言中文查询且仓库未命中同义英文词根；建议运行 zoom-cockpit setup 安装本地离线多语言 ONNX 模型以启用跨语言语义对齐。'
+    };
+  }
+  return {
+    emptyReason: 'zero_corpus_overlap',
+    localModelsReady: Boolean(modelStatus.ready),
+    suggestion: '查询词在当前代码库源码中零重合，请核对符号拼写、确认目标仓库路径，或改用更宽泛的模块/领域术语。'
+  };
+}
+
+function clBuildEmptyLocateResponse(query, signals, opts, budget, extraFields = {}) {
+  const diag = clClassifyEmptyReason(query, signals);
+  if (opts.compact) {
+    const richPayload = {
+      status: 'no_candidates',
+      ...extraFields,
+      emptyReason: diag.emptyReason,
+      localModelsReady: diag.localModelsReady,
+      results: [],
+      fallback: 'workspace_search'
+    };
+    const richStr = JSON.stringify(richPayload);
+    if (estimateTokens(richStr) <= budget) {
+      return { exitCode: 1, stdout: richStr, emptyReason: diag.emptyReason };
+    }
+    return compactResponse({ status: 'no_candidates', ...extraFields, results: [], fallback: 'workspace_search' }, budget, 1);
+  }
+  const msg = `未命中任何候选文件 (${diag.emptyReason})：${query}\n建议：${diag.suggestion}`;
+  if (!opts.json) {
+    return { exitCode: 1, stdout: msg, emptyReason: diag.emptyReason };
+  }
   return {
     exitCode: 1,
-    stdout: JSON.stringify({ query, seeds: [], results: [], omitted: 0, tokens: estimateTokens(msg), suggestion }, null, 2)
+    emptyReason: diag.emptyReason,
+    stdout: JSON.stringify({
+      status: 'no_candidates',
+      emptyReason: diag.emptyReason,
+      localModelsReady: diag.localModelsReady,
+      ...extraFields,
+      query,
+      seeds: [],
+      results: [],
+      omitted: 0,
+      tokens: estimateTokens(msg),
+      suggestion: diag.suggestion
+    }, null, 2)
   };
 }
 
@@ -374,9 +430,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
         const mergedRg = clMergeChangedImpact(projectRoot, intentOpt.changed, rgRanked, effectiveK, null);
         if (!mergedRg.topSlice.length && !deferEmptyToSemantic) {
           return {
-            earlyResponse: opts.compact
-              ? compactResponse({ status: 'no_candidates', mode: 'rg_fallback', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1)
-              : clNoSeedResponse(query, Boolean(opts.json))
+            earlyResponse: clBuildEmptyLocateResponse(query, signals, opts, budgetOpt.value, { mode: 'rg_fallback' })
           };
         }
         return {
@@ -436,9 +490,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
   }
   if (!ranked?.topSlice.length && !deferEmptyToSemantic) {
     return {
-      earlyResponse: opts.compact
-        ? compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, budgetOpt.value, 1)
-        : clNoSeedResponse(query, Boolean(opts.json))
+      earlyResponse: clBuildEmptyLocateResponse(query, signals, opts, budgetOpt.value)
     };
   }
   return {
@@ -660,9 +712,7 @@ export async function cmdLocateAsync(projectRoot, opts = {}) {
   }
 
   if (!activeRanked?.topSlice?.length) {
-    return opts.compact
-      ? compactResponse({ status: 'no_candidates', results: [], fallback: 'workspace_search' }, plan.budget, 1)
-      : clNoSeedResponse(plan.query, Boolean(opts.json));
+    return clBuildEmptyLocateResponse(plan.query, plan.signals, opts, plan.budget, plan.isFallback ? { mode: 'rg_fallback' } : {});
   }
 
   // Stage 4: Cross-Encoder Reranking (Local ONNX INT8 default when installed, or explicit external endpoint)

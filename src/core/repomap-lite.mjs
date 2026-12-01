@@ -3,6 +3,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { readCachedBodyDoc } from './body-bm25.mjs';
 import { buildTsMonorepoEdges } from './ts-monorepo-resolver.mjs';
+import { extractGitCochangeEdges } from './git-cochange.mjs';
 
 const TEST_PATH_RE = /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs|rb|php)$|Tests?\.(?:java|kt|cs|swift|ts|js)$/i;
 const GENERIC_STEMS = new Set([
@@ -243,8 +244,9 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
     }
   }
 
-  // Supplement TS/JS monorepo tsconfig aliases, workspace packages, and 1-hop index.ts barrel re-exports
-  for (const me of buildTsMonorepoEdges(projectRoot, normFiles, idx)) {
+  // Supplement TS/JS monorepo tsconfig aliases, workspace packages, and 2-hop index.ts barrel re-exports
+  const monoEdges = buildTsMonorepoEdges(projectRoot, normFiles, idx);
+  for (const me of monoEdges) {
     rawImports.push({ u: me.u, v: me.v, tf: me.count });
     importInDegree[me.v]++;
   }
@@ -255,6 +257,14 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
     if (w > 0) {
       recordLiteEdge(rawOut, viaSources, u, v, w, 'IMPORTS', true);
       recordLiteEdge(rawOut, viaSources, v, u, w, 'IMPORTS', false);
+    }
+  }
+
+  for (const ge of extractGitCochangeEdges(projectRoot, normFiles, idx)) {
+    const w = Math.log(1 + totalFiles / 3) * Math.sqrt(ge.coCount) * ge.ochiai;
+    if (w > 0) {
+      recordLiteEdge(rawOut, viaSources, ge.u, ge.v, w, 'FILE_CHANGES_WITH', true);
+      recordLiteEdge(rawOut, viaSources, ge.v, ge.u, w, 'FILE_CHANGES_WITH', false);
     }
   }
 
@@ -319,7 +329,14 @@ export function buildLightweightRankGraph(projectRoot, files, { includeTests = f
     return outRow;
   });
 
-  const graph = { files: normFiles, idx, out, viaSources, engine: 'repomap_lite' };
+  const graph = {
+    files: normFiles,
+    idx,
+    out,
+    viaSources,
+    pureBarrelTargets: monoEdges.pureBarrelTargets || null,
+    engine: 'repomap_lite'
+  };
   if (LITE_GRAPH_CACHE.size >= LITE_GRAPH_CACHE_MAX) {
     const oldest = LITE_GRAPH_CACHE.keys().next().value;
     if (oldest !== undefined) LITE_GRAPH_CACHE.delete(oldest);

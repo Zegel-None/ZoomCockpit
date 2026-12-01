@@ -5,7 +5,7 @@ import { relative, sep } from 'node:path';
 import { walk } from '../shared/fs-walk.mjs';
 import { CK_SKIP_DIRS } from './cockpit-cache.mjs';
 import { extractQuerySignals } from './body-bm25.mjs';
-import { getSeedMeta, isRankSourceFile, scoreSeeds, tokenizeRankQuery } from './cbm-rank-terms.mjs';
+import { getSeedMeta, isRankConfigOrDocFile, isRankSourceFile, scoreSeeds, tokenizeRankQuery } from './cbm-rank-terms.mjs';
 
 let RG_BIN_CACHE;
 
@@ -26,11 +26,16 @@ function isRgFallbackDisabled(opts) {
   return process.env.COCKPIT_RG_BIN === 'disabled';
 }
 
+function isEligibleFallbackFile(projectRoot, rel, includeTests) {
+  return isRankSourceFile(rel, { includeTests })
+    || isRankConfigOrDocFile(rel, { includeTests, projectRoot });
+}
+
 function collectNodeWalkCandidates(projectRoot, includeTests, maxFiles) {
   const out = [];
   for (const abs of walk(projectRoot, { skipDirs: CK_SKIP_DIRS }).files) {
     const rel = relative(projectRoot, abs).split(sep).join('/');
-    if (!isRankSourceFile(rel, { includeTests })) continue;
+    if (!isEligibleFallbackFile(projectRoot, rel, includeTests)) continue;
     out.push(rel);
     if (out.length >= maxFiles) break;
   }
@@ -73,7 +78,7 @@ function collectRgCandidates(rgBin, projectRoot, terms, signals, includeTests, o
   }
 
   return [...rawSet]
-    .filter((f) => isRankSourceFile(f, { includeTests }))
+    .filter((f) => isEligibleFallbackFile(projectRoot, f, includeTests))
     .sort()
     .slice(0, opts.maxCandidates ?? 600);
 }

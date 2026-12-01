@@ -1,24 +1,13 @@
-"""Evaluate ZoomCockpit on SWE-bench Lite localization — zero model, paper-comparable protocol.
+"""Evaluate ZoomCockpit v3.0 on localization benchmarks (Full Neuro-Symbolic or Zero-Model ablation).
 
-Ground truth: `czlll/SWE-bench_Lite` (the LocAgent release used by the ACL 2025 Loc-Bench paper),
-field `edit_functions` = ["path/file.py:Class.method", ...]. 274 instances (LocAgent already
-removed 26 instances whose GT is missing).
+Supports both paper-comparable modes:
+  --mode full       : Require CBM + local ONNX dual models (Stage 2B Static Embeddings + Stage 4 Cross-Encoder Reranker); fails fast if models are missing.
+  --mode auto       : Use local ONNX dual models automatically if installed, else Zero-Model fallback (prints loud preflight banner).
+  --mode no-rerank  : Keep Stage 2B Static Embeddings enabled, disable Stage 4 Cross-Encoder Reranker (ablation).
+  --mode zero-model : Force pure lexical + AST graph + CJK lexicon mode (0 neural inference, ablation).
 
-Metric definitions copied from LocAgent `evaluation/eval_metric.py`:
-  file     : `path` of each edit_function, deduped;              Acc@1,3,5
-  module   : f"{path}:{symbol.split('.')[0]}";                    Acc@5,10
-  function : f"{path}:{symbol}" (strip trailing '.__init__');     Acc@5,10
-  Acc@k    = every gold location is inside the first k predictions (all-gold), i.e. the paper's
-             `relevant == total_relevant` rule. We additionally report `Acc@k_any` (>=1 hit)
-             and `Recall@k` so the table is hard to misread.
-
-Predictions: `locate --compact --k 10 --budget 4000 -- <problem_statement>` (all defaults);
-function/module predictions are ranked inside the top-5 predicted files by query-term match on
-CBM symbol names, exactly like run-locbench.py does for Loc-Bench.
-
-Usage:
-  python run-swe-lite.py --cockpit <repo> --cbm <bin> --repos-dir <D:dir> \
-      --index-cache <%TEMP%dir> --output-dir <dir> [--limit N] [--offset N] [--keep-checkouts]
+Predictions: `locate --compact --k 10 --budget 4000 [--no-rerank|--zero-model] -- <problem_statement>`;
+function/module predictions are ranked inside the top-5 predicted files via calibrated `rankRepositoryFunctions`.
 """
 import argparse
 import json
@@ -46,7 +35,9 @@ const {
   closeAllCbmHandles,
   tokenizeRankQuery,
   isRankSourceFile,
+  isRankConfigOrDocFile,
   checkLocalModelsStatus,
+  verifyLocalModelsSmokeTest,
 } = zc;
 
 function ftsRankFiles(handle, query) {
@@ -73,8 +64,20 @@ function ftsRankFiles(handle, query) {
   return [...scores.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([f]) => f);
 }
 
+async function handlePreflight(req) {
+  const st = checkLocalModelsStatus();
+  let smoke = null;
+  if (st.ready && req.mode !== 'zero-model' && typeof verifyLocalModelsSmokeTest === 'function') {
+    smoke = await verifyLocalModelsSmokeTest();
+  }
+  return {
+    local_models_status: st,
+    smoke_test: smoke,
+  };
+}
+
 async function handleRepoGroup(req) {
-  const { repoDir, instances, noRerank } = req;
+  const { repoDir, instances, mode = 'auto' } = req;
   const tCold0 = performance.now();
   const handle = openCbmGraphHandle(repoDir);
   const coldIndexMs = performance.now() - tCold0;
@@ -83,7 +86,9 @@ async function handleRepoGroup(req) {
   if (handle) {
     allProdFiles = handle.db.prepare(
       "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
-    ).all(handle.project).map((r) => String(r.file_path).replace(/\\/g, '/').replace(/^\.\//, '')).filter(isRankSourceFile);
+    ).all(handle.project).map((r) => String(r.file_path).replace(/\\/g, '/').replace(/^\.\//, '')).filter(
+      (f) => isRankSourceFile(f) || (typeof isRankConfigOrDocFile === 'function' && isRankConfigOrDocFile(f))
+    );
   }
 
   const out = [];
@@ -94,7 +99,8 @@ async function handleRepoGroup(req) {
       let loc = { stdout: '', exitCode: 1, stderr: '' };
       try {
         const argv = ['locate', '--compact', '--k', '10', '--budget', '4000'];
-        if (noRerank) argv.push('--no-rerank');
+        if (mode === 'zero-model') argv.push('--zero-model');
+        else if (mode === 'no-rerank') argv.push('--no-rerank');
         argv.push('--', q);
         loc = (await dispatchCockpitCommandAsync(argv, repoDir)) || loc;
       } catch (err) {
@@ -103,15 +109,21 @@ async function handleRepoGroup(req) {
       const elapsed = performance.now() - t0;
       let files = [];
       let tokens = null;
+      let status = null;
+      let emptyReason = null;
       let reranked = false;
       let semanticModel = null;
+      let rerankModel = null;
       if (loc.stdout) {
         try {
           const body = JSON.parse(loc.stdout);
+          status = body.status ?? null;
+          emptyReason = body.emptyReason ?? null;
           files = (body.results || []).map((r) => String(r.file || '').replace(/\\/g, '/')).filter(Boolean);
           tokens = body.tokens ?? null;
           reranked = Boolean(body.reranked);
           semanticModel = body.semanticModel || null;
+          rerankModel = body.rerankModel || null;
         } catch { files = []; }
       }
       const funcs = files.length && typeof zc.rankRepositoryFunctions === 'function'
@@ -121,8 +133,11 @@ async function handleRepoGroup(req) {
         instance_id: inst.instance_id,
         locate_ms: Number(elapsed.toFixed(1)),
         ok: files.length > 0,
+        status,
+        empty_reason: emptyReason,
         reranked,
         semantic_model: semanticModel,
+        rerank_model: rerankModel,
         files,
         funcs,
         tokens,
@@ -140,7 +155,7 @@ async function handleRepoGroup(req) {
 
   return {
     cbm_available: Boolean(handle),
-    local_models_ready: Boolean(checkLocalModelsStatus?.()?.ready),
+    local_models_ready: mode === 'zero-model' ? false : Boolean(checkLocalModelsStatus?.()?.ready),
     cold_index_ms: Number(coldIndexMs.toFixed(1)),
     prod_files: allProdFiles.length,
     results: out,
@@ -159,6 +174,15 @@ for await (const line of rl) {
     continue;
   }
   if (req.cmd === 'shutdown') break;
+  if (req.cmd === 'preflight') {
+    try {
+      const pf = await handlePreflight(req);
+      process.stdout.write(JSON.stringify(pf) + '\n');
+    } catch (err) {
+      process.stdout.write(JSON.stringify({ error: String((err && err.stack) || err) }) + '\n');
+    }
+    continue;
+  }
   try {
     const res = await handleRepoGroup(req);
     process.stdout.write(JSON.stringify(res) + '\n');
@@ -344,8 +368,18 @@ def main():
     p.add_argument("--cbm-workers", type=int, default=2)
     p.add_argument("--keep-checkouts", action="store_true")
     p.add_argument("--clear-index-cache", action="store_true")
-    p.add_argument("--no-rerank", action="store_true", help="Disable Stage-4 cross-encoder reranking for ablation")
+    p.add_argument(
+        "--mode",
+        choices=("auto", "full", "no-rerank", "zero-model"),
+        default="auto",
+        help="Execution mode: full (require ONNX dual models), auto, no-rerank, or zero-model (pure lexical+graph)",
+    )
+    p.add_argument("--require-models", action="store_true", help="Fail fast at startup if local ONNX dual models are not ready")
+    p.add_argument("--no-rerank", action="store_true", help="Alias for --mode no-rerank")
     args = p.parse_args()
+
+    active_mode = "no-rerank" if (args.no_rerank and args.mode == "auto") else args.mode
+    require_models = bool(args.require_models or active_mode == "full")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     args.repos_dir.mkdir(parents=True, exist_ok=True)
@@ -362,6 +396,8 @@ def main():
         "CBM_RUNTIME_DIR": str(rt_dir),
         "CBM_WORKERS": str(args.cbm_workers),
     }
+    if active_mode == "zero-model":
+        env["COCKPIT_LOCAL_MODELS"] = "0"
 
     rows = []
     for line in args.tasks.read_text(encoding="utf8").splitlines():
@@ -404,9 +440,33 @@ def main():
             env=env,
         )
 
-    worker = start_warm_worker() if group_items else None
+    worker = start_warm_worker()
+    preflight_info = {}
     errors = []
     try:
+        assert worker.stdin is not None and worker.stdout is not None
+        worker.stdin.write(json.dumps({"cmd": "preflight", "mode": active_mode}) + "\n")
+        worker.stdin.flush()
+        pf_line = worker.stdout.readline()
+        if pf_line:
+            preflight_info = json.loads(pf_line)
+        models_st = preflight_info.get("local_models_status") or {}
+        smoke_st = preflight_info.get("smoke_test")
+        models_ready = bool(models_st.get("ready")) and (smoke_st is None or bool(smoke_st.get("ok")))
+        print(
+            f"=== ZoomCockpit v3.0 Preflight === mode={active_mode} | cbm={args.cbm.is_file()} | "
+            f"onnx_models_ready={models_ready} | models_dir={models_st.get('modelsDir')} | smoke={smoke_st}",
+            flush=True,
+        )
+        if not args.cbm.is_file():
+            raise SystemExit(f"FATAL: CBM binary not found at {args.cbm}. Run: node bin/zoom-cockpit.mjs setup")
+        if require_models and not models_ready:
+            raise SystemExit(
+                f"FATAL: --mode {active_mode} / --require-models requested, but local ONNX dual models are NOT ready "
+                f"(status={models_st}, smoke={smoke_st}).\n"
+                f"Fix: run `npm install && node bin/zoom-cockpit.mjs setup` and verify with `node bin/zoom-cockpit.mjs setup --check --json`."
+            )
+
         for idx, ((repo, commit), insts) in enumerate(group_items, start=1):
             work_dir = None
             try:
@@ -415,7 +475,7 @@ def main():
                 checkout_s = round(monotonic() - t0, 1)
                 payload = {
                     "repoDir": str(work_dir),
-                    "noRerank": bool(args.no_rerank),
+                    "mode": active_mode,
                     "clearRepoFts": bool(args.clear_index_cache),
                     "instances": [{"instance_id": r["instance_id"], "problem_statement": r["problem_statement"]} for r in insts],
                 }
@@ -456,7 +516,11 @@ def main():
                             "prod_files": res.get("prod_files"),
                             "locate_ms": item["locate_ms"],
                             "ok": item["ok"],
+                            "status": item.get("status"),
+                            "empty_reason": item.get("empty_reason"),
                             "reranked": item.get("reranked", False),
+                            "semantic_model": item.get("semantic_model"),
+                            "rerank_model": item.get("rerank_model"),
                             "files": item["files"],
                             "funcs": item["funcs"],
                             "modules": funcs_to_modules(item["funcs"]),
@@ -469,7 +533,13 @@ def main():
                         fh.write(json.dumps(rec, ensure_ascii=True) + "\n")
                     fh.flush()
                 ok = sum(1 for r in res["results"] if r["ok"])
-                print(f"[{idx}/{len(group_items)}] {repo}@{commit[:8]} n={len(insts)} ok={ok} cbm={res['cbm_available']} onnx={res.get('local_models_ready')} cold={res['cold_index_ms']}ms checkout={checkout_s}s", flush=True)
+                rr_n = sum(1 for r in res["results"] if r.get("reranked"))
+                print(
+                    f"[{idx}/{len(group_items)}] {repo}@{commit[:8]} n={len(insts)} ok={ok} "
+                    f"cbm={res['cbm_available']} onnx={res.get('local_models_ready')} reranked={rr_n}/{len(insts)} "
+                    f"cold={res['cold_index_ms']}ms checkout={checkout_s}s",
+                    flush=True,
+                )
             except Exception as exc:  # noqa: BLE001
                 msg = f"{repo}@{commit[:12]}: {exc}"
                 errors.append(msg)
@@ -507,6 +577,7 @@ def main():
     summary = {
         "protocol": {
             "gt": args.dataset_name,
+            "mode": active_mode,
             "pred": "locate --compact --k 10 --budget 4000; funcs ranked inside top-5 files",
             "acc": "Acc@k = all gold locations inside top-k (LocAgent eval_metric.py rule); *_any and Recall also reported",
         },
@@ -514,8 +585,12 @@ def main():
         "instances_scored": len(scored),
         "instances_failed": sum(1 for r in records if not r["ok"]),
         "instances_no_gt": sum(1 for r in records if not r["gt"]["file"]),
+        "empty_reasons": dict(Counter(r.get("empty_reason") or "unknown" for r in records if not r["ok"])),
         "errors": errors,
         "cbm_ready": sum(1 for r in records if r["cbm_available"]),
+        "local_models_ready": sum(1 for r in records if r.get("local_models_ready")),
+        "semantic_recall_applied": sum(1 for r in records if r.get("semantic_model")),
+        "reranked_applied": sum(1 for r in records if r.get("reranked")),
         "median_locate_ms": round(median(r["locate_ms"] for r in records), 1) if records else None,
         "median_checkout_s": round(median(r["checkout_s"] for r in records), 1) if records else None,
         "median_cold_index_ms": round(median(r["cold_index_ms"] for r in records), 1) if records else None,

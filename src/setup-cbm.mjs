@@ -4,7 +4,12 @@ import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isRunnableCbmBinary, resolveCbmBinary } from './core/cockpit-cbm.mjs';
-import { checkLocalModelsStatus, provisionLocalModels, resolveOptimalExecutionDevice } from './core/local-models.mjs';
+import {
+  checkLocalModelsStatus,
+  provisionLocalModels,
+  resolveOptimalExecutionDevice,
+  verifyLocalModelsSmokeTest
+} from './core/local-models.mjs';
 
 const CBM_REPO = 'DeusData/codebase-memory-mcp';
 
@@ -25,6 +30,7 @@ export function checkCbmStatus(projectRoot = process.cwd(), { modelsDir = null }
   if (!bin) {
     return {
       installed: false,
+      modelsReady: Boolean(localModels.ready),
       binaryPath: null,
       localModels,
       hardware,
@@ -33,6 +39,7 @@ export function checkCbmStatus(projectRoot = process.cwd(), { modelsDir = null }
   }
   return {
     installed: true,
+    modelsReady: Boolean(localModels.ready),
     binaryPath: bin,
     localModels,
     hardware,
@@ -90,11 +97,18 @@ export async function runSetupCbm({
 } = {}) {
   const status = checkCbmStatus(projectRoot, { modelsDir });
   if (checkOnly) {
-    const modelsMsg = status.localModels.ready
-      ? `本地 ONNX 模型：已就绪 (${status.localModels.modelsDir})`
-      : `本地 ONNX 模型：未安装（运行 zoom-cockpit setup 自动经国内镜像下载，或 --model-dir 离线导入）`;
+    let smoke = null;
+    if (status.localModels.ready) {
+      smoke = await verifyLocalModelsSmokeTest(modelsDir);
+    }
+    const enriched = smoke ? { ...status, smokeTest: smoke, modelsReady: Boolean(status.localModels.ready && smoke.ok) } : status;
+    const modelsMsg = enriched.modelsReady
+      ? `本地 ONNX 双模型：已就绪并通过离线推理自检 (${status.localModels.modelsDir}, dim=${smoke?.embedDim || 'ok'}, rerank=${smoke?.rerankDtype || 'ok'}/${smoke?.rerankDevice || 'cpu'})`
+      : (status.localModels.ready
+        ? `本地 ONNX 双模型：文件存在但推理自检异常 (${smoke?.error || 'unknown'})`
+        : '本地 ONNX 双模型：未安装（当前为 0 模型纯符号词法模式；运行 node bin/zoom-cockpit.mjs setup 自动经国内镜像下载，或 --model-dir 离线导入）');
     const out = json
-      ? JSON.stringify(status, null, 2)
+      ? JSON.stringify(enriched, null, 2)
       : `${status.installed ? `CBM 图谱引擎：已就绪 (${status.binaryPath})` : `CBM 图谱引擎：未检测到（${status.hint}）`}\n${modelsMsg}`;
     return { exitCode: status.installed ? 0 : 1, stdout: out };
   }

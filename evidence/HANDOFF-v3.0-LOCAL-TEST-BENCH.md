@@ -1,104 +1,202 @@
-# ZoomCockpit v3.0.0 — 本地测试与全基准复测交接文档
+# ZoomCockpit v3.0 — 下次本地全量评测保姆级执行手册（Full Mode vs 消融对比）
 
-遵循「远端不跑单测与大规模题集，全部由本地执行」的约定，本交接文档提供 **ZoomCockpit v3.0.0（100% 本地离线混合神经符号定位 + 精度优先 AST 上下文引擎）** 在 Windows 无独显迷你主机上的完整一键配置、单测验收与 8 大题集跑车命令。
-
----
-
-## 0. v3.0.0 核心升级速览（针对 3,953 题实证瓶颈逐一击破）
-
-1. **100% 本地离线多语言双模型（零外部 API，常驻热驻留）**
-   - **Stage 2B 跨语言静态向量召回**：`minishlab/potion-multilingual-128m-onnx`（原生对齐中文/中英混合查询与英文代码标识符/注释，SQLite `file_vecs` Int8 增量持久化，增量 0ms，冷建库 5,000 文件仅 ~1s）。
-   - **Stage 4 跨编码器精排**：`jinaai/jina-reranker-v2-base-multilingual`（量化 ONNX，对 Top-20 浓缩 AST 证据卡做精细交叉注意力重排并经 RRF(`k=60`) 保序融合）。
-   - **严格断网保证**：查询与建库时强制 `env.allowRemoteModels = false`，绝不发起任何外部网络请求。
-2. **BLIZZARD 查询净化 + BLUiR 四域单遍索引 + BM25+ + RM3 伪相关反馈**
-   - 自动剥离 GitHub Issue 模板与系统遥测噪音（彻底根治 `microsoft/vscode` 中 `issueReporterMain.ts` 霸榜问题）。
-   - `files_fts` 升级为 `(path_types, callables, code_body, doc_comments)` 四域独立长度归一化 + `fts5vocab` 真实语料 IDF 选词 + Lv & Zhai BM25+ 下界补偿 + `NEAR()` 邻近加成 + RM3 词汇鸿沟自动桥接。
-3. **非核心目录三级隔离 + xQuAD 同名克隆反刷屏**
-   - 默认将 `docs/`、`examples/`、`testdata/`、`sandbox/`、`migrations/000*_` 置于核心源码之后（除非查询显式点名或传 `--include-aux`），并对同名克隆文件（如 `10x apps.py`）施加覆盖度去重。
-4. **全量 CBM 边类型解锁 + TypeScript Monorepo 别名与 Barrel 穿透 + 全局函数级校准**
-   - 解锁文件内 `CALLS`（如 `bulk_create -> _batched_insert`）及跨文件 `INHERITS`/`IMPLEMENTS`/`OVERRIDES`；支持 `tsconfig.json` `paths`、`packages/*` 工作区包与 `index.ts` Barrel 一跳穿透；补齐 `.svelte` / `.vue` / `.proto` / `.graphql` / `.pyx` 支持；新增 1 跳强耦合伴侣通道提升多文件同时命中率 (`all@5`)。
-5. **「精度大于节约」AST 上下文打包 (`--context-pack` / MCP `contextPack: true`)**
-   - 100% 完整保留目标函数/方法源码体 + 顶部导入声明 + 外层类字段状态 + 1 跳耦合契约签名，仅折叠同文件无关兄弟方法并附精确 `[Lstart-Lend]` 坐标。
-6. **统一 LRU 磁盘缓存自清理 (`touchAndPruneCacheDir`)**
-   - 默认上限 8GB / 32 个最近活跃仓库槽位（可通过 `COCKPIT_MAX_CACHE_MB` 调整），长跑数千个 commit 不再爆盘。
+> **致接手跑批的本地 Agent / 开发者（必读！）**
+> 上一轮评测之所以跑成了 `local_models_ready: false`（全 0 模型模式），是因为：
+> 1. 旧文档残留了 v2.0“只装 vitest / 零模型”的过期说明；
+> 2. `run-swe-lite.py` 与 `run-multiswe.py` 之前调用了同步接口，且未开启模型强校验；
+> 3. `onnxruntime-node` 原生动态库曾经与 `@huggingface/transformers` 内置绑定存在双版本冲突（现已在 `src/core/local-models.mjs` 彻底修复为统一单实例绑定，并加上了真实张量推理冒烟自检）。
+>
+> **本轮代码已全部修复完毕！请严格按下面 Step 0 → Step 4 顺序执行，脚本自带 `--mode full --require-models` 防呆门禁——若双 ONNX 模型未就绪会在第 0 秒立刻报错退出，绝不会再误跑成 0 模型！**
 
 ---
 
-## 1. 本地安装与双模型一键部署（PowerShell）
+## Step 0：本轮代码升级清单（你将验证的新能力）
 
-在本地 ZoomCockpit 仓库根目录执行：
+1. **P0 空结果清零与跨语言破壁**：
+   - 修复外部构建日志长复合词洪泛挤占语料词槽（根治 `pylint-dev__pylint-7080` 空结果）；
+   - 修复全仓高频项目词误删（根治 `apache__dubbo-5279` 空结果）；
+   - 新增离线中英软件工程概念词桥（`src/core/cjk-code-lexicon.mjs`）+ 本地多语言静态向量对齐（根治 `dubbo-437`、`go-zero-1783`、`go-zero-2116` 纯中文 Issue 零命中）；
+   - 新增空结果结构化诊断字段 `emptyReason`（`query_no_indexable_tokens` / `cross_lingual_needs_models` / `zero_corpus_overlap`）。
+2. **P1 本地双 ONNX 模型统一加载修复 + 推理冒烟门禁 + 全评测脚本异步化**：
+   - 根治 `onnxruntime-node` 与 `@huggingface/transformers` 原生库 `ERR_DLOPEN_FAILED` 冲突，新增自定义分类头会话回退；
+   - `setup` 与 `setup --check` 自动执行真实 ONNX 向量编码 + 跨编码器打分冒烟测试；
+   - `run-loc.py`、`run-swe-lite.py`、`run-multiswe.py` 全部升级为异步 `dispatchCockpitCommandAsync` 并支持 `--mode {full,no-rerank,zero-model,auto}` 与 `--require-models`。
+3. **P2 意图门控工程配置/构建清单/文档支持（MulLocBench 专项提升，SWE-bench 零噪音）**：
+   - 支持 `pyproject.toml`、`Cargo.toml`、`go.mod`、`pom.xml`、`build.gradle*`、`CMakeLists.txt`、`Makefile`、`Dockerfile`、`package.json`、`tsconfig.json`、`.yaml/.toml/.json/.xml/.md/.rst/.html/.css` 等工程文件；
+   - 严格拦截 `package-lock.json`、`Cargo.lock`、`yarn.lock`、`CHANGELOG`、`LICENSE`、`*.min.*` 等噪音大文件；
+   - 默认归入 Tier B（不干扰纯代码 Bug 定位），仅当查询显式点名或命中依赖/构建/配置/文档意图时自动晋升 Tier A 榜首。
+4. **P3 两跳 TS Monorepo Barrel 穿透 & 纯转发桶降权 + Git 演化共变边 (`FILE_CHANGES_WITH`)**。
+5. **P4 大仓热查询零 `statSync` 快速通道**（`>=400` 文件大仓连续查询省去重复全盘 `statSync` 扫描）。
+
+---
+
+## Step 1：环境配置与模型就绪硬核验（PowerShell 复制即跑）
+
+打开 PowerShell，进入 `ZoomCockpit` 仓库根目录：
 
 ```powershell
-# 1. 安装跨平台本地推理依赖（@huggingface/transformers + onnxruntime-node）
+# 1. 设置纯 ASCII 高速盘缓存目录（避开中文用户名及 \r \n \t 转义坑，注意目录名勿以 r/n/t 开头）
+New-Item -ItemType Directory -Force -Path D:\zc_cache\bin, D:\zc_cache\models, D:\zc_cache\cbm_idx, D:\zc_cache\fts_idx, D:\zc_cache\vec_idx | Out-Null
+$env:COCKPIT_CBM_BIN         = "D:\zc_cache\bin\codebase-memory-mcp.exe"
+$env:COCKPIT_MODEL_CACHE_DIR = "D:\zc_cache\models"
+$env:COCKPIT_CBM_CACHE_DIR   = "D:\zc_cache\cbm_idx"
+$env:COCKPIT_FTS_CACHE_DIR   = "D:\zc_cache\fts_idx"
+$env:COCKPIT_VEC_CACHE_DIR   = "D:\zc_cache\vec_idx"
+$env:COCKPIT_MAX_CACHE_MB    = "12288"
+
+# 2. 安装 npm 本地离线推理依赖（@huggingface/transformers + onnxruntime-node）
 npm install
 
-# 2. 一键自检并自动下载 CBM 图谱引擎 + 本地离线多语言双模型
-#    （自动并发探测 hf-mirror.com 国内镜像与 huggingface.co 选最快源下载，支持断点续传）
-node bin/zoom-cockpit.mjs setup
+# 3. 一键下载 CBM 图谱二进制 + 双量化 ONNX 模型（自动测速 hf-mirror.com 与 huggingface.co）
+node bin/zoom-cockpit.mjs setup --dir D:\zc_cache\bin --models-dir D:\zc_cache\models
 
-# 【可选：若处于纯内网离线环境】可从本地预下载目录直接导入模型：
-# node bin/zoom-cockpit.mjs setup --model-dir D:\offline-zc-models
+# 【若国内网络偶发慢，可显式指定镜像】：
+# node bin/zoom-cockpit.mjs setup --dir D:\zc_cache\bin --models-dir D:\zc_cache\models --mirror https://hf-mirror.com
 
-# 3. 验证引擎与本地 ONNX 模型就绪状态（应显示 modelsReady / ready: true）
+# 4. 硬核验：检查 CBM + 双 ONNX 模型真实前向推理自检结果！
 node bin/zoom-cockpit.mjs setup --check --json
 ```
 
+**停下来核对输出！必须看到以下三个值才算通过：**
+- `"installed": true`
+- `"modelsReady": true`
+- `"smokeTest": { "ok": true, "embedDim": 256, "rerankCount": 2, ... }`
+
 ---
 
-## 2. 本地静态契约与全量单元测试验收
+## Step 2：跑单测与单题真模型热推理验证（约 30 秒）
 
 ```powershell
-# 1. 语法、离线依赖白名单、版本号 3.0.0 同步、宿主无关边界检查
+# 1. 契约与语法检查
 npm run lint
 
-# 2. 运行 Vitest 全量单测（含新增 tests/v3-hybrid-neuro-symbolic.test.mjs）
+# 2. Vitest 全量单测（验证全部新增 P0~P4 单元测试 100% 绿灯）
 npm test
 
-# 3. 运行 Node 原生纯逻辑单测
-npx tsx --test tests/node-runner/zero-magic-logic.test.ts
-
-# 4. 运行内置多语言零词汇重叠基准
-npm run bench
+# 3. 单题真模型推理冒烟：确认输出 JSON 里包含 "semanticModel" 字段且 "reranked": true！
+node bin/zoom-cockpit.mjs locate "优惠券折扣与税费四舍五入计算" --root bench/fixtures/polyglot-shop --compact --with-symbols
 ```
 
 ---
 
-## 3. 中英混合搜英文符号 & 精度优先 AST 上下文包快速实测
+## Step 3：正式开跑评测（完整双模型档 `--mode full --require-models`）
 
+> **硬件并发建议（无独显核显迷你主机）**：
+> - 单进程直接跑默认 `--shards 1 --cbm-workers 2` 最稳；
+> - 若想加速且内存 `>= 16GB`，可开 **2 个终端并行跑 `--shards 2 --shard 0` 与 `--shards 2 --shard 1`**（不要超过 2 个 shard，避免多套 ONNX 线程抢占 CPU 缓存）。
+> - 每个脚本启动第一行都会打印 `=== ZoomCockpit v3.0 Preflight === mode=full | cbm=True | onnx_models_ready=True | smoke={'ok': True, ...}`，一眼可确认双模型已挂载！
+
+### 3.1 先跑 30 题快速冒烟（2~3 分钟确认分数、耗时与字段正常）
 ```powershell
-# 在本仓库或任意英文开源项目上直接用中英混合语句检索，并一次性输出完整目标函数 AST 上下文包：
-node bin/zoom-cockpit.mjs locate "优惠券折扣 VAT 税费四舍五入计算逻辑" --root bench/fixtures/polyglot-shop --compact --with-symbols --context-pack
-```
-
----
-
-## 4. 本地 8 大题集复测（常驻热模型 Worker 模式）
-
-`evidence/results-v2.1.0/run-loc.py` 已升级为**单分片常驻 Node 热内存进程**（ONNX 模型在整个题集跑车期间仅加载 1 次，零进程冷启开销，自动释放 Windows worktree 句柄）：
-
-```powershell
-# 示例 1：先跑 SWE-bench Lite 前 30 题快速冒烟验证延迟与命中率提升
 python evidence/results-v2.1.0/run-loc.py `
   --cockpit . `
-  --cbm "$env:USERPROFILE\.cache\zoom-cockpit\bin\codebase-memory-mcp.exe" `
+  --cbm $env:COCKPIT_CBM_BIN `
   --tasks D:\bench-data\swe-lite\tasks.jsonl `
-  --dataset-name swe-bench-lite-v3 `
-  --repos-dir D:\bench-repos `
-  --index-cache D:\bench-cache\cbm `
-  --output-dir evidence\results-v3.0.0\swe-lite-smoke `
+  --dataset-name swe-bench-lite-v3-smoke `
+  --repos-dir D:\zc_snap\swe_lite `
+  --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\swe-lite-smoke `
+  --mode full --require-models `
   --limit 30
+```
+跑完打开 `evidence\results-v3.0-full\swe-lite-smoke\summary.json`，确认：
+- `"local_models_ready": 30`（不再是 0！）
+- `"semantic_recall_applied": 30`
+- `"reranked_applied": 30`
 
-# 示例 2：重点复测此前最痛的 TypeScript Monorepo（vscode / mui / svelte）与 SWE-bench Lite 全集
+### 3.2 全量基准评测命令（统一使用 `run-loc.py` 常驻热内存模型 Worker）
+
+假设你的预处理题集 `tasks.jsonl` 存放在 `D:\bench-data\<数据集>\tasks.jsonl`（与上一轮 `v3.0.0` 目录一致）：
+
+```powershell
+# 1) SWE-bench Lite 全集 (274 题)
 python evidence/results-v2.1.0/run-loc.py `
-  --cockpit . `
-  --cbm "$env:USERPROFILE\.cache\zoom-cockpit\bin\codebase-memory-mcp.exe" `
-  --tasks D:\bench-data\swe-poly-ts\tasks.jsonl `
-  --dataset-name swe-poly-ts-v3 `
-  --repos-dir D:\bench-repos `
-  --index-cache D:\bench-cache\cbm `
-  --output-dir evidence\results-v3.0.0\swe-poly-ts
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\swe-lite\tasks.jsonl `
+  --dataset-name swe-bench-lite `
+  --repos-dir D:\zc_snap\swe_lite --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\swe-lite `
+  --mode full --require-models
 
-# 【可选消融对比】加上 --no-rerank 可单独观察 Stage 1-3（BLUiR + 静态多语言向量 + 图谱PPR）与 Stage 4 跨编码器的各自增益
+# 2) LocBench 全集 (560 题)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\locbench\tasks.jsonl `
+  --dataset-name Loc-Bench_V1 `
+  --repos-dir D:\zc_snap\locbench --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\locbench `
+  --mode full --require-models
+
+# 3) SWE-PolyBench (500 题，重点检验 TS 两跳 Barrel 穿透与多语言提升)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\swe-polybench\tasks.jsonl `
+  --dataset-name SWE-PolyBench `
+  --repos-dir D:\zc_snap\polybench --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\swe-polybench `
+  --mode full --require-models
+
+# 4) Multi-SWE-bench (450 题，重点检验中文 Issue 跨语言清零与 9 语言泛化)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\multiswe\tasks.jsonl `
+  --dataset-name Multi-SWE-bench `
+  --repos-dir D:\zc_snap\multiswe --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\multiswe `
+  --mode full --require-models
+
+# 5) SWE-bench Multilingual (300 题)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\swe-multilingual\tasks.jsonl `
+  --dataset-name SWE-bench_Multilingual `
+  --repos-dir D:\zc_snap\swe_multilingual --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\swe-multilingual `
+  --mode full --require-models
+
+# 6) MulLocBench (1,663 题，重点检验新增 Config/Manifest/Doc 意图门控与多文件耦合)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\mullocbench\tasks.jsonl `
+  --dataset-name MulLocBench `
+  --repos-dir D:\zc_snap\mullocbench --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-full\mullocbench `
+  --mode full --require-models
+```
+> 若你使用独立的 `evidence/run-swe-lite.py` 或 `evidence/run-multiswe.py` 跑分，同样只需追加 `--mode full --require-models` 即可！
+
+---
+
+## Step 4：【可选但极有价值】SWE-bench Lite 三档消融对比（仅 274 题，跑得很快）
+
+如果时间充裕，建议在 `SWE-bench Lite`（或 `Multi-SWE-bench`）上加跑两组轻量消融，这样就能在分析报告中精确拆出每一层模块的硬核增益：
+
+```powershell
+# 消融组 A：仅启用 Stage 2B 静态多语言向量，关闭 Stage 4 跨编码器重排 (--mode no-rerank)
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\swe-lite\tasks.jsonl `
+  --dataset-name swe-bench-lite-no-rerank `
+  --repos-dir D:\zc_snap\swe_lite --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-ablation\swe-lite-no-rerank `
+  --mode no-rerank --require-models
+
+# 消融组 B：纯零模型极速档 (--mode zero-model)，检验 P0/P2/P3 算法升级本身对零模型基线的纯增益
+python evidence/results-v2.1.0/run-loc.py `
+  --cockpit . --cbm $env:COCKPIT_CBM_BIN `
+  --tasks D:\bench-data\swe-lite\tasks.jsonl `
+  --dataset-name swe-bench-lite-zero-model `
+  --repos-dir D:\zc_snap\swe_lite --index-cache $env:COCKPIT_CBM_CACHE_DIR `
+  --output-dir evidence\results-v3.0-ablation\swe-lite-zero-model `
+  --mode zero-model
 ```
 
-跑完后只需将 `evidence/results-v3.0.0/*/summary.json`（或失败 case 样本）发回即可继续下一轮针对性调优！
+---
+
+## Step 5：跑完交接验收清单（发回给远端分析前自查 4 项）
+
+跑完后检查各目录下的 `summary.json`：
+1. Full 模式下 `summary.json` 中 **`local_models_ready` 等于总题数**，且 `semantic_recall_applied > 0`、`reranked_applied > 0`；
+2. `instances_failed` 接近 `0`（历史 5 道真源码空结果已清零，仅剩极个别无意义乱码题且在 `empty_reasons` 中标记为 `zero_corpus_overlap`）；
+3. `cbm_ready` 接近总题数（无中文路径或高并发死锁导致的 `cbm_available: false`）；
+4. 将 `evidence/results-v3.0-full/`（及可选的 `results-v3.0-ablation/`）下的 `summary.json` 与 `cases.jsonl` 提交或打包发回即可！

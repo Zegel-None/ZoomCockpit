@@ -35,85 +35,23 @@ import pyarrow.parquet as pq
 
 LAB = Path(__file__).resolve().parent
 
-NODE_SWELITE = r"""
-import { readFileSync } from 'node:fs';
+NODE_SWELITE_WORKER = r"""
+import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const zc = await import(pathToFileURL(process.argv[1]).href);
 const {
-  dispatchCockpitCommand, openCbmGraphHandle, closeAllCbmHandles, tokenizeRankQuery, isRankSourceFile,
+  dispatchCockpitCommandAsync,
+  openCbmGraphHandle,
+  closeAllCbmHandles,
+  tokenizeRankQuery,
+  isRankSourceFile,
+  isRankConfigOrDocFile,
+  checkLocalModelsStatus,
+  verifyLocalModelsSmokeTest,
 } = zc;
 
-const req = JSON.parse(readFileSync(0, 'utf8'));
-const { repoDir, instances } = req;
-
-const tCold0 = performance.now();
-const handle = openCbmGraphHandle(repoDir);
-const coldIndexMs = performance.now() - tCold0;
-
-// file -> symbol list from the CBM graph (same shape as run-locbench.py)
-const fileNodes = new Map();
-let allProdFiles = [];
-if (handle) {
-  allProdFiles = handle.db.prepare(
-    "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
-  ).all(handle.project).map((r) => String(r.file_path).replace(/\\/g, '/').replace(/^\.\//, '')).filter(isRankSourceFile);
-  const symRows = handle.db.prepare(
-    "SELECT file_path, name, label, qualified_name, start_line, end_line FROM nodes WHERE project = ? AND label IN ('Function','Method','Class') ORDER BY file_path ASC, start_line ASC"
-  ).all(handle.project);
-  for (const r of symRows) {
-    const f = String(r.file_path || '').replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!f) continue;
-    let bucket = fileNodes.get(f);
-    if (!bucket) { bucket = []; fileNodes.set(f, bucket); }
-    bucket.push({
-      name: r.name, label: r.label, qn: r.qualified_name || '',
-      startLine: Number(r.start_line || 0), endLine: Number(r.end_line || 0),
-    });
-  }
-}
-
-function normSym(filePath, node, fileAllNodes) {
-  const sym = String(node.name || '');
-  if (sym === '__init__') {
-    const cls = fileAllNodes.find((c) => c.label === 'Class' && c.startLine <= node.startLine && c.endLine >= node.endLine);
-    return cls ? filePath + ':' + cls.name : filePath + ':' + sym;
-  }
-  if (node.label === 'Method') {
-    const cls = fileAllNodes.find((c) => c.label === 'Class' && c.startLine <= node.startLine && c.endLine >= node.endLine);
-    if (cls) return filePath + ':' + cls.name + '.' + sym;
-    const q = String(node.qn || '').split('.');
-    if (q.length >= 2) return filePath + ':' + q[q.length - 2] + '.' + sym;
-  }
-  return filePath + ':' + sym;
-}
-
-function rankSymbols(query, topFiles) {
-  const terms = tokenizeRankQuery(query);
-  const scored = [];
-  for (let fi = 0; fi < topFiles.length; fi++) {
-    const f = topFiles[fi];
-    const nodes = fileNodes.get(f) || [];
-    const filePrior = 1 / (1 + fi * 0.5);
-    for (const node of nodes) {
-      if (node.label === 'Class') continue;
-      const idStr = normSym(f, node, nodes);
-      const lowSym = node.name.toLowerCase();
-      const lowId = idStr.toLowerCase();
-      let termScore = 0;
-      for (const { term, weight } of terms) {
-        if (lowSym.includes(term)) termScore += 3.0 * weight;
-        else if (lowId.includes(term)) termScore += 1.5 * weight;
-      }
-      scored.push({ id: idStr, score: filePrior * 2.0 + termScore });
-    }
-  }
-  const best = new Map();
-  for (const s of scored) if (!best.has(s.id) || s.score > best.get(s.id)) best.set(s.id, s.score);
-  return [...best.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 15).map(([id]) => id);
-}
-
-function ftsRankFiles(query) {
+function ftsRankFiles(handle, query) {
   if (!handle) return [];
   const terms = tokenizeRankQuery(query);
   const scores = new Map();
@@ -137,43 +75,126 @@ function ftsRankFiles(query) {
   return [...scores.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([f]) => f);
 }
 
-const out = [];
-for (const inst of instances) {
-  const q = String(inst.problem_statement || '').trim();
-  const t0 = performance.now();
-  let loc = { stdout: '', exitCode: 1, stderr: '' };
-  try {
-    loc = dispatchCockpitCommand(['locate', '--compact', '--k', '10', '--budget', '4000', '--', q], repoDir) || loc;
-  } catch (err) {
-    loc = { stdout: '', exitCode: 1, stderr: String((err && err.message) || err) };
+async function handlePreflight(req) {
+  const st = checkLocalModelsStatus();
+  let smoke = null;
+  if (st.ready && req.mode !== 'zero-model' && typeof verifyLocalModelsSmokeTest === 'function') {
+    smoke = await verifyLocalModelsSmokeTest();
   }
-  const elapsed = performance.now() - t0;
-  let files = [];
-  let tokens = null;
-  if (loc.stdout) {
-    try {
-      const body = JSON.parse(loc.stdout);
-      files = (body.results || []).map((r) => String(r.file || '').replace(/\\/g, '/')).filter(Boolean);
-      tokens = body.tokens ?? null;
-    } catch { files = []; }
-  }
-  const funcs = files.length
-    ? (typeof zc.rankRepositoryFunctions === 'function'
-        ? zc.rankRepositoryFunctions(repoDir, q, files.slice(0, 5), { handle, limit: 15 })
-        : rankSymbols(q, files.slice(0, 5)))
-    : [];
-  out.push({
-    instance_id: inst.instance_id,
-    locate_ms: Number(elapsed.toFixed(1)),
-    ok: files.length > 0,
-    files, funcs, tokens,
-    fts_files: ftsRankFiles(q),
-    stderr: files.length ? null : String(loc.stderr || '').slice(0, 300),
-  });
+  return { local_models_status: st, smoke_test: smoke };
 }
 
-closeAllCbmHandles();
-console.log(JSON.stringify({ cbm_available: Boolean(handle), cold_index_ms: Number(coldIndexMs.toFixed(1)), prod_files: allProdFiles.length, results: out }));
+async function handleRepoGroup(req) {
+  const { repoDir, instances, mode = 'auto' } = req;
+  const tCold0 = performance.now();
+  const handle = openCbmGraphHandle(repoDir);
+  const coldIndexMs = performance.now() - tCold0;
+
+  let allProdFiles = [];
+  if (handle) {
+    allProdFiles = handle.db.prepare(
+      "SELECT DISTINCT file_path FROM nodes WHERE project = ? AND label = 'File' AND file_path != '' ORDER BY file_path ASC"
+    ).all(handle.project).map((r) => String(r.file_path).replace(/\\/g, '/').replace(/^\.\//, '')).filter(
+      (f) => isRankSourceFile(f) || (typeof isRankConfigOrDocFile === 'function' && isRankConfigOrDocFile(f))
+    );
+  }
+
+  const out = [];
+  try {
+    for (const inst of instances) {
+      const q = String(inst.problem_statement || '').trim();
+      const t0 = performance.now();
+      let loc = { stdout: '', exitCode: 1, stderr: '' };
+      try {
+        const argv = ['locate', '--compact', '--k', '10', '--budget', '4000'];
+        if (mode === 'zero-model') argv.push('--zero-model');
+        else if (mode === 'no-rerank') argv.push('--no-rerank');
+        argv.push('--', q);
+        loc = (await dispatchCockpitCommandAsync(argv, repoDir)) || loc;
+      } catch (err) {
+        loc = { stdout: '', exitCode: 1, stderr: String((err && err.message) || err) };
+      }
+      const elapsed = performance.now() - t0;
+      let files = [];
+      let tokens = null;
+      let status = null;
+      let emptyReason = null;
+      let reranked = false;
+      let semanticModel = null;
+      let rerankModel = null;
+      if (loc.stdout) {
+        try {
+          const body = JSON.parse(loc.stdout);
+          status = body.status ?? null;
+          emptyReason = body.emptyReason ?? null;
+          files = (body.results || []).map((r) => String(r.file || '').replace(/\\/g, '/')).filter(Boolean);
+          tokens = body.tokens ?? null;
+          reranked = Boolean(body.reranked);
+          semanticModel = body.semanticModel || null;
+          rerankModel = body.rerankModel || null;
+        } catch { files = []; }
+      }
+      const funcs = files.length && typeof zc.rankRepositoryFunctions === 'function'
+        ? zc.rankRepositoryFunctions(repoDir, q, files.slice(0, 5), { handle, limit: 15 })
+        : [];
+      out.push({
+        instance_id: inst.instance_id,
+        locate_ms: Number(elapsed.toFixed(1)),
+        ok: files.length > 0,
+        status,
+        empty_reason: emptyReason,
+        reranked,
+        semantic_model: semanticModel,
+        rerank_model: rerankModel,
+        files,
+        funcs,
+        tokens,
+        fts_files: ftsRankFiles(handle, q),
+        stderr: files.length ? null : String(loc.stderr || '').slice(0, 300),
+      });
+    }
+  } finally {
+    closeAllCbmHandles();
+  }
+
+  return {
+    cbm_available: Boolean(handle),
+    local_models_ready: mode === 'zero-model' ? false : Boolean(checkLocalModelsStatus?.()?.ready),
+    cold_index_ms: Number(coldIndexMs.toFixed(1)),
+    prod_files: allProdFiles.length,
+    results: out,
+  };
+}
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  const trimmed = line.trim();
+  if (!trimmed) continue;
+  let req;
+  try {
+    req = JSON.parse(trimmed);
+  } catch (err) {
+    process.stdout.write(JSON.stringify({ error: `invalid_json:${err.message}` }) + '\n');
+    continue;
+  }
+  if (req.cmd === 'shutdown') break;
+  if (req.cmd === 'preflight') {
+    try {
+      const pf = await handlePreflight(req);
+      process.stdout.write(JSON.stringify(pf) + '\n');
+    } catch (err) {
+      process.stdout.write(JSON.stringify({ error: String((err && err.stack) || err) }) + '\n');
+    }
+    continue;
+  }
+  try {
+    const res = await handleRepoGroup(req);
+    process.stdout.write(JSON.stringify(res) + '\n');
+  } catch (err) {
+    closeAllCbmHandles();
+    process.stdout.write(JSON.stringify({ error: String((err && err.stack) || err) }) + '\n');
+  }
+}
 """
 
 TEST_FILE_RE = re.compile(
@@ -329,7 +350,18 @@ def main():
     p.add_argument("--cbm-workers", type=int, default=2)
     p.add_argument("--keep-checkouts", action="store_true")
     p.add_argument("--clear-index-cache", action="store_true")
+    p.add_argument(
+        "--mode",
+        choices=("auto", "full", "no-rerank", "zero-model"),
+        default="auto",
+        help="Execution mode: full (require ONNX dual models), auto, no-rerank, or zero-model",
+    )
+    p.add_argument("--require-models", action="store_true", help="Fail fast if local ONNX dual models are not ready")
+    p.add_argument("--no-rerank", action="store_true", help="Alias for --mode no-rerank")
     args = p.parse_args()
+
+    active_mode = "no-rerank" if (args.no_rerank and args.mode == "auto") else args.mode
+    require_models = bool(args.require_models or active_mode == "full")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     args.repos_dir.mkdir(parents=True, exist_ok=True)
@@ -337,12 +369,17 @@ def main():
     cases_name = "cases.jsonl" if args.shards <= 1 else f"cases.shard{args.shard}.jsonl"
     cases_path = args.output_dir / cases_name
 
+    rt_dir = Path(tempfile.mkdtemp(prefix=f"zc-swelite-rt-s{args.shard}-"))
     env = {
         **os.environ,
         "COCKPIT_CBM_BIN": str(args.cbm.resolve()),
         "COCKPIT_CBM_CACHE_DIR": str(args.index_cache.resolve()),
         "COCKPIT_CBM_TIMEOUT_MS": os.environ.get("COCKPIT_CBM_TIMEOUT_MS", "300000"),
+        "CBM_RUNTIME_DIR": str(rt_dir),
+        "CBM_WORKERS": str(args.cbm_workers),
     }
+    if active_mode == "zero-model":
+        env["COCKPIT_LOCAL_MODELS"] = "0"
 
     rows = pq.read_table(args.parquet).to_pylist()
     rows.sort(key=lambda r: (r["repo"], r["base_commit"], r["instance_id"]))
@@ -357,8 +394,6 @@ def main():
                 pass
     rows = [r for r in rows if r["instance_id"] not in done]
     if args.limit:
-        # chunked runs: the limit applies to the *pending* slice, otherwise every chunk
-        # would re-select the same already-finished prefix and make no progress
         rows = rows[: args.limit]
     print(f"pending {len(rows)} instances / {len(set(r['repo'] for r in rows))} repos (already done {len(done)})", flush=True)
 
@@ -370,72 +405,127 @@ def main():
         group_items = [g for i, g in enumerate(group_items) if i % args.shards == args.shard]
     print(f"shard {args.shard}/{args.shards}: {len(group_items)} groups", flush=True)
 
-    errors = []
-    for idx, ((repo, commit), insts) in enumerate(group_items, start=1):
-        work_dir = None
-        try:
-            t0 = monotonic()
-            work_dir = ensure_repo_checkout(args.repos_dir, repo, commit)
-            checkout_s = round(monotonic() - t0, 1)
-            payload = {
-                "repoDir": str(work_dir),
-                "instances": [{"instance_id": r["instance_id"], "problem_statement": r["problem_statement"]} for r in insts],
-            }
-            import subprocess as sp
+    import subprocess as sp
 
-            rt_dir = Path(tempfile.mkdtemp(prefix="zc-swelite-rt-"))
+    def start_warm_worker():
+        return sp.Popen(
+            ["node", "--input-type=module", "-e", NODE_SWELITE_WORKER, str((args.cockpit / "src" / "index.mjs").resolve())],
+            stdin=sp.PIPE,
+            stdout=sp.PIPE,
+            stderr=sp.PIPE,
+            text=True,
+            encoding="utf8",
+            bufsize=1,
+            env=env,
+        )
+
+    worker = start_warm_worker()
+    errors = []
+    try:
+        assert worker.stdin is not None and worker.stdout is not None
+        worker.stdin.write(json.dumps({"cmd": "preflight", "mode": active_mode}) + "\n")
+        worker.stdin.flush()
+        pf_line = worker.stdout.readline()
+        pf = json.loads(pf_line) if pf_line else {}
+        models_st = pf.get("local_models_status") or {}
+        smoke_st = pf.get("smoke_test")
+        models_ready = bool(models_st.get("ready")) and (smoke_st is None or bool(smoke_st.get("ok")))
+        print(
+            f"=== ZoomCockpit v3.0 SWE-Lite Preflight === mode={active_mode} | cbm={args.cbm.is_file()} | "
+            f"onnx_models_ready={models_ready} | smoke={smoke_st}",
+            flush=True,
+        )
+        if not args.cbm.is_file():
+            raise SystemExit(f"FATAL: CBM binary not found at {args.cbm}. Run: node bin/zoom-cockpit.mjs setup")
+        if require_models and not models_ready:
+            raise SystemExit(
+                f"FATAL: --mode {active_mode} / --require-models requested, but local ONNX dual models are NOT ready.\n"
+                f"Fix: run `npm install && node bin/zoom-cockpit.mjs setup`."
+            )
+
+        for idx, ((repo, commit), insts) in enumerate(group_items, start=1):
+            work_dir = None
             try:
-                proc = sp.run(
-                    ["node", "--input-type=module", "-e", NODE_SWELITE, str(args.cockpit / "src" / "index.mjs")],
-                    input=json.dumps(payload, ensure_ascii=True),
-                    encoding="utf8",
-                    capture_output=True,
-                    timeout=900,
-                    env={**env, "CBM_RUNTIME_DIR": str(rt_dir), "CBM_WORKERS": str(args.cbm_workers)},
+                t0 = monotonic()
+                work_dir = ensure_repo_checkout(args.repos_dir, repo, commit)
+                checkout_s = round(monotonic() - t0, 1)
+                payload = {
+                    "repoDir": str(work_dir),
+                    "mode": active_mode,
+                    "instances": [{"instance_id": r["instance_id"], "problem_statement": r["problem_statement"]} for r in insts],
+                }
+                if worker is None or worker.poll() is not None:
+                    worker = start_warm_worker()
+                assert worker.stdin is not None and worker.stdout is not None
+                worker.stdin.write(json.dumps(payload, ensure_ascii=True) + "\n")
+                worker.stdin.flush()
+                raw_line = worker.stdout.readline()
+                if not raw_line:
+                    err_tail = (worker.stderr.read() if worker.stderr else "")[-400:]
+                    worker = start_warm_worker()
+                    raise RuntimeError(f"warm worker EOF: {err_tail}")
+                res = json.loads(raw_line)
+                if "error" in res:
+                    raise RuntimeError(res["error"])
+                by_id = {r["instance_id"]: r for r in insts}
+                with cases_path.open("a", encoding="utf8", newline="\n") as fh:
+                    for item in res["results"]:
+                        src = by_id[item["instance_id"]]
+                        gt = gt_from_edit_functions(src)
+                        rec = {
+                            "instance_id": item["instance_id"],
+                            "repo": repo,
+                            "commit": commit[:12],
+                            "checkout_s": checkout_s,
+                            "cold_index_ms": res["cold_index_ms"],
+                            "cbm_available": res["cbm_available"],
+                            "local_models_ready": res.get("local_models_ready", False),
+                            "prod_files": res.get("prod_files"),
+                            "locate_ms": item["locate_ms"],
+                            "ok": item["ok"],
+                            "status": item.get("status"),
+                            "empty_reason": item.get("empty_reason"),
+                            "reranked": item.get("reranked", False),
+                            "semantic_model": item.get("semantic_model"),
+                            "rerank_model": item.get("rerank_model"),
+                            "files": item["files"],
+                            "funcs": item["funcs"],
+                            "modules": funcs_to_modules(item["funcs"]),
+                            "fts_files": item["fts_files"],
+                            "tokens": item["tokens"],
+                            "gt": {**gt, "patch_file": gt_from_patch(src.get("patch", ""))["file"]},
+                            "stderr": item.get("stderr"),
+                        }
+                        fh.write(json.dumps(rec, ensure_ascii=True) + "\n")
+                    fh.flush()
+                ok = sum(1 for r in res["results"] if r["ok"])
+                rr_n = sum(1 for r in res["results"] if r.get("reranked"))
+                print(
+                    f"[{idx}/{len(group_items)}] {repo}@{commit[:8]} n={len(insts)} ok={ok} "
+                    f"cbm={res['cbm_available']} onnx={res.get('local_models_ready')} reranked={rr_n}/{len(insts)} "
+                    f"cold={res['cold_index_ms']}ms checkout={checkout_s}s",
+                    flush=True,
                 )
+            except Exception as exc:  # noqa: BLE001
+                msg = f"{repo}@{commit[:12]}: {exc}"
+                errors.append(msg)
+                print(f"ERROR {msg}", flush=True)
             finally:
-                shutil.rmtree(rt_dir, ignore_errors=True)
-            if proc.returncode != 0:
-                raise RuntimeError(f"node exit {proc.returncode}: {(proc.stderr or '')[-400:]}")
-            res = json.loads(proc.stdout)
-            by_id = {r["instance_id"]: r for r in insts}
-            with cases_path.open("a", encoding="utf8", newline="\n") as fh:
-                for item in res["results"]:
-                    src = by_id[item["instance_id"]]
-                    gt = gt_from_edit_functions(src)
-                    rec = {
-                        "instance_id": item["instance_id"],
-                        "repo": repo,
-                        "commit": commit[:12],
-                        "checkout_s": checkout_s,
-                        "cold_index_ms": res["cold_index_ms"],
-                        "cbm_available": res["cbm_available"],
-                        "prod_files": res.get("prod_files"),
-                        "locate_ms": item["locate_ms"],
-                        "ok": item["ok"],
-                        "files": item["files"],
-                        "funcs": item["funcs"],
-                        "modules": funcs_to_modules(item["funcs"]),
-                        "fts_files": item["fts_files"],
-                        "tokens": item["tokens"],
-                        "gt": {**gt, "patch_file": gt_from_patch(src.get("patch", ""))["file"]},
-                        "stderr": item.get("stderr"),
-                    }
-                    fh.write(json.dumps(rec, ensure_ascii=True) + "\n")
-                fh.flush()
-            ok = sum(1 for r in res["results"] if r["ok"])
-            print(f"[{idx}/{len(group_items)}] {repo}@{commit[:8]} n={len(insts)} ok={ok} cbm={res['cbm_available']} cold={res['cold_index_ms']}ms checkout={checkout_s}s", flush=True)
-        except Exception as exc:  # noqa: BLE001
-            msg = f"{repo}@{commit[:12]}: {exc}"
-            errors.append(msg)
-            print(f"ERROR {msg}", flush=True)
-        finally:
-            if work_dir is not None and not args.keep_checkouts:
-                shutil.rmtree(work_dir, ignore_errors=True)
-            if args.clear_index_cache:
-                # each worktree has a unique index DB; keeping it would fill the temp drive
-                shutil.rmtree(args.index_cache, ignore_errors=True)
-                args.index_cache.mkdir(parents=True, exist_ok=True)
+                if work_dir is not None and not args.keep_checkouts:
+                    shutil.rmtree(work_dir, ignore_errors=True)
+                if args.clear_index_cache:
+                    shutil.rmtree(args.index_cache, ignore_errors=True)
+                    args.index_cache.mkdir(parents=True, exist_ok=True)
+    finally:
+        if worker is not None and worker.poll() is None:
+            try:
+                if worker.stdin:
+                    worker.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                    worker.stdin.flush()
+                worker.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                worker.kill()
+        shutil.rmtree(rt_dir, ignore_errors=True)
 
     records = []
     seen_ids = set()
@@ -453,6 +543,7 @@ def main():
     summary = {
         "protocol": {
             "gt": "czlll/SWE-bench_Lite edit_functions (LocAgent relabel, 274 instances)",
+            "mode": active_mode,
             "pred": "locate --compact --k 10 --budget 4000; funcs ranked inside top-5 files",
             "acc": "Acc@k = all gold locations inside top-k (LocAgent eval_metric.py rule); *_any and Recall also reported",
         },
@@ -460,8 +551,12 @@ def main():
         "instances_scored": len(scored),
         "instances_failed": sum(1 for r in records if not r["ok"]),
         "instances_no_gt": sum(1 for r in records if not r["gt"]["file"]),
+        "empty_reasons": dict(Counter(r.get("empty_reason") or "unknown" for r in records if not r["ok"])),
         "errors": errors,
         "cbm_ready": sum(1 for r in records if r["cbm_available"]),
+        "local_models_ready": sum(1 for r in records if r.get("local_models_ready")),
+        "semantic_recall_applied": sum(1 for r in records if r.get("semantic_model")),
+        "reranked_applied": sum(1 for r in records if r.get("reranked")),
         "median_locate_ms": round(median(r["locate_ms"] for r in records), 1) if records else None,
         "median_checkout_s": round(median(r["checkout_s"] for r in records), 1) if records else None,
         "median_cold_index_ms": round(median(r["cold_index_ms"] for r in records), 1) if records else None,

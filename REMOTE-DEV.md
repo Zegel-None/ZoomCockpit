@@ -1,132 +1,117 @@
-# 远端开发接手清单（REMOTE-DEV）
+# 本地 / 远端 Agent 接手与开发评测总清单（REMOTE-DEV · v3.0）
 
-> 给**另一台机器上的 agent** 用：clone 本仓库后，按第 2 节把环境配好，按第 5 节开工。
-> 本文件只写"要装什么、怎么验、有哪些坑"，不重复产品说明（那是 README 的事）。
-
----
-
-## 1. 你要接手的是什么
-
-**只有 `main` 一个分支。** 所有能在远端用得上的东西都已经在 main 里：
-
-| 内容 | 位置 |
-|---|---|
-| v2.0 已发布基线 + **v2.1 进行中的代码**（RRF 融合、repomap-lite、正文 BM25、可选 rerank；测试 60/60 绿） | `src/`、`tests/` |
-| 七个公开基准的脚手架与原始结果 | `evidence/` |
-| 施工蓝图与历史交接 | `docs/planning/` |
-| 环境清单（就是本文件） | `REMOTE-DEV.md` |
-
-```bash
-git clone https://github.com/Zegel-None/ZoomCockpit.git
-cd ZoomCockpit            # 直接在 main 上开发
-```
+> **给接手本项目的本地 Agent 或开发者**：
+> 请严格按本文第 **1 → 2 → 3 → 4** 节顺序配置与核验！
+> **历史教训警告**：旧版 v2.0 文档曾写“零 npm 依赖、零模型”，那是早已淘汰的历史口径！**ZoomCockpit v3.0 默认是「100% 本地离线混合神经符号双模型架构」**。如果你跳过 `npm install` 或没检查 `modelsReady: true` 就直接开跑基准，或者调用了同步 `dispatchCockpitCommand` 而不是异步 `dispatchCockpitCommandAsync`，就会全部退化成零模型模式（`local_models_ready: false`）！
 
 ---
 
-## 2. 环境清单（必需）
+## 1. 一分钟看懂 ZoomCockpit v3.0 的两种运行模式
 
-| # | 依赖 | 版本要求 | 本机实测 | 安装 | 验证 |
-|---|---|---|---|---|---|
-| 1 | **Node.js** | `>= 22.5`（需要 `node:sqlite`） | v26.13.1 | 官方安装包 / nvm | `node -v` |
-| 2 | **git** | 任意较新版本 | 2.56.1 | 系统包 | `git --version` |
-| 3 | **ripgrep**（可选但强烈建议） | 任意 | 14.x | `winget install BurntSushi.ripgrep.MSVC` / `apt install ripgrep` | `rg --version` |
-| 4 | **磁盘** | ≥ 120 GB 空闲（跑全量基准时） | C: 70 GB / D: 1.9 TB | — | — |
-
-**生产运行零 npm 依赖**：`node bin/zoom-cockpit.mjs` 直接可跑。只有跑测试才需要装 devDependency：
-
-```bash
-npm install          # 只装 vitest
-npm test             # 期望：Test Files 14 passed / Tests 60 passed
-```
-
----
-
-## 3. 图谱引擎（跑定位基准必需）
-
-`locate` 的图信号来自 `codebase-memory-mcp`，仓库不携带二进制：
-
-```bash
-node bin/zoom-cockpit.mjs setup --check   # 检查
-node bin/zoom-cockpit.mjs setup           # 下载到 ~/.cache/zoom-cockpit/bin/
-```
-
-- Windows 产物：`%USERPROFILE%\.cache\zoom-cockpit\bin\codebase-memory-mcp.exe`
-- Linux/macOS：同名目录下的对应二进制
-- **没有它也能跑**，但会退化成 rg 兜底，基准分数会不同（且本仓库的基准数字不适用）
-
----
-
-## 4. 跑基准还要装什么（只在需要复测时）
-
-| 依赖 | 版本 | 用途 | 安装 |
+| 运行模式 | 触发条件 / CLI 参数 | 启用组件 | 适用场景 |
 |---|---|---|---|
-| Python | ≥ 3.10（实测 3.12.14） | `evidence/run-*.py` | 系统包 / uv |
-| `pyarrow` | 任意较新 | 读 parquet（SWE-bench / RepoBench） | `pip install pyarrow` |
-| `requests` | 任意较新 | 下载 codeload tar.gz | `pip install requests` |
-| `huggingface_hub` | 任意较新 | 拉数据集 | `pip install huggingface_hub` |
-| 网络 | — | huggingface.co、codeload.github.com | 能 200 即可 |
+| **完整神经符号档（Full Mode，默认主力）** | 已执行 `npm install` + `node bin/zoom-cockpit.mjs setup`<br>评测脚本传 `--mode full --require-models` | CBM 多语言 AST 图谱 + SQLite FTS5 BLUiR/BM25+/RM3 + 离线中英词桥 + Git 共变边 + **Stage 2B 静态多语言向量 (`potion-multilingual-128m-onnx`)** + **Stage 4 跨编码器重排 (`jina-reranker-v2-base-multilingual`)** | **正式全量基准评测**、日常常驻 MCP 服务、中英跨语言/语义鸿沟定位 |
+| **零模型极速档（Zero-Model Mode，消融/轻量兜底）** | 传 `--zero-model`（评测脚本传 `--mode zero-model`）或安装时传 `--skip-models` | CBM 多语言 AST 图谱 + SQLite FTS5 BLUiR/BM25+/RM3 + 离线中英词桥 + Git 共变边（0 神经网络推理） | 消融对比实验（验证双模型增量贡献）、超低配纯 CPU 环境 |
 
-**不需要** pandas / numpy / datasets / torch——脚本刻意只用 pyarrow。
-
-首次跑基准会自动下载源码快照（约 **8 GB + 6 GB**，放在你指定的 `--repos-dir`），不需要 git clone。
+> **代码调用铁律**：
+> - 同步函数 `cmdLocate` / `dispatchCockpitCommand` **永远只跑零模型路径**（因为 Node 同步调用无法驱动异步 ONNX Runtime 会话）。
+> - 凡是需要启用 Stage 2B 静态向量与 Stage 4 重排器的入口（CLI、常驻 MCP、评测脚本 `run-loc.py` / `run-swe-lite.py` / `run-multiswe.py`），**一律使用异步 `await dispatchCockpitCommandAsync(...)` 或 `await cmdLocateAsync(...)`**（现所有官方评测脚本均已修复为异步热内存 Worker）。
 
 ---
 
-## 5. 开工顺序
+## 2. 必装环境清单
 
-```text
-1. npm test                         # 先确认 60/60 绿（分支上）
-2. node bin/zoom-cockpit.mjs brief --root <某个仓库>     # 冒烟：能出 Zoom-0 地图
-3. 读 evidence/README.md 与 evidence/06-提升方向-*.md     # 知道要改什么、怎么验收
-4. 改 src/（每次只做一条）
-5. npm test                         # 单测必须继续绿
-6. 用 evidence/run-swe-lite.py 与 run-multiswe.py 复测   # 至少跑其中一个榜，看指标方向
-7. 提交：分支上 commit，PR 到 main
+| # | 依赖 | 版本要求 | 用途 | 验证命令 |
+|---|---|---|---|---|
+| 1 | **Node.js** | **`>= 22.5.0`**（强制，需内置 `node:sqlite`） | 核心引擎 + ONNX 本地推理 | `node -v` |
+| 2 | **npm 运行时包** | `package.json` 锁定（`@huggingface/transformers` + `onnxruntime-node`） | 本地离线加载双量化 ONNX 模型 | `npm ls --depth=0` |
+| 3 | **git** | 任意较新版本 | 演化共变耦合边提取（`git log`）与代码管理 | `git --version` |
+| 4 | **ripgrep (`rg`)** | 推荐 14.x+ | 超大仓无图降级加速 | `rg --version` |
+| 5 | **Python（仅跑基准需要）** | `>= 3.10` + `pip install pyarrow requests huggingface_hub` | 驱动 `evidence/` 下的公开评测脚本 | `python --version` |
+
+---
+
+## 3. 标准初始化与硬性验收三步曲（缺一不可）
+
+克隆或拉取最新代码后，在仓库根目录依次执行：
+
+### Step 1：安装跨平台 ONNX 推理依赖与测试工具
+```powershell
+npm install
 ```
 
-**验收纪律**（来自本轮实测，必须遵守）：每条改动都要在**同一套 harness、同一个最强基线**（BM25 的"标识符切分"版）上测；
-只在 Multi-SWE 涨、把 SWE-bench Lite 跑崩的改动**不算成功**。
+### Step 2：下载安装 CBM 图谱二进制 + 本地离线双 ONNX 模型
+```powershell
+# 自动并发测速 hf-mirror.com（国内镜像）与 huggingface.co，支持断点续传
+node bin/zoom-cockpit.mjs setup
+
+# 若国内直连波动，可强制指定国内镜像：
+# node bin/zoom-cockpit.mjs setup --mirror https://hf-mirror.com
+
+# 若机器完全断网，可从预先准备好的离线模型目录导入：
+# node bin/zoom-cockpit.mjs setup --model-dir D:\zc-offline-models
+```
+
+### Step 3：执行就绪状态与真实推理冒烟自检（生死线！）
+```powershell
+node bin/zoom-cockpit.mjs setup --check --json
+```
+**必须人工或脚本断言以下 JSON 字段全部为真，才允许开始完整档评测**：
+```json
+{
+  "installed": true,
+  "modelsReady": true,
+  "smokeTest": {
+    "ok": true,
+    "embedDim": 256,
+    "rerankCount": 2
+  }
+}
+```
+> 如果 `"modelsReady": false` 或 `"smokeTest.ok": false`，说明模型文件未下全或 `node_modules` 未正确安装（重新执行 `npm install` 与 `node bin/zoom-cockpit.mjs setup` 即可修复）。
 
 ---
 
-## 6. 五个坑（都在本机踩过）
+## 4. Windows 无独显迷你主机环境变量与纯 ASCII 缓存规范
 
-1. **索引缓存路径必须纯 ASCII**。路径含中文时引擎 exit 1、索引为空、`locate` 恒 `index_unavailable`，**分数静默变 0**。
-2. **并发别超过 2 条泳道 × `CBM_WORKERS=4`**。更高并发会让建图卡在 120 s 超时，结果里出现 `cbm_available=false`（悄悄降级），这种记录要隔离重跑。
-3. **`run-multiswe.py` 不清索引缓存**：python×100 一轮留 29 GB，记得手动删 `%TEMP%/zc-mswe-idx-*`。
-4. **Windows 长路径**：`git config --global core.longpaths true`，并确认注册表 `LongPathsEnabled=1`（少部分仓库深层目录会超 260 字符）。
-5. **PowerShell 变量名不区分大小写**：`$LOG` 与 `$log` 是同一个变量，写驱动脚本时别用同名。
+**血泪坑点提醒**：`codebase-memory-mcp` 在 Windows 上遇到含中文用户名路径（如 `C:\Users\张三\...`）或含 `\r` / `\n` / `\t` 转义歧义的路径时会建图失败！建议在跑批前统一将缓存指向纯 ASCII 高速盘路径（注意目录名不要以 `r`、`n`、`t` 开头，例如用 `_cache`、`_snap`）：
 
----
-
-## 7. 不要拉进仓库的东西
-
-`.gitignore` 已覆盖常见项；另外**不要**把下面这些提交进来（体积大且可再生）：
-
-- 源码快照与 worktree：`.zc-swe-lite-repos/`（7.8 GB）、`.zc-multiswe/_snap/`（6.2 GB）
-- HF 缓存、CBM 索引目录、`node_modules/`
-- 跑批日志（`*.log`，60 个）
+```powershell
+$env:COCKPIT_CBM_BIN        = "D:\zc_cache\bin\codebase-memory-mcp.exe"   # 或默认 $env:USERPROFILE\.cache\zoom-cockpit\bin\codebase-memory-mcp.exe（仅当用户名纯英文）
+$env:COCKPIT_MODEL_CACHE_DIR = "D:\zc_cache\models"
+$env:COCKPIT_CBM_CACHE_DIR   = "D:\zc_cache\cbm_idx"
+$env:COCKPIT_FTS_CACHE_DIR   = "D:\zc_cache\fts_idx"
+$env:COCKPIT_VEC_CACHE_DIR   = "D:\zc_cache\vec_idx"
+$env:COCKPIT_MAX_CACHE_MB    = "12288"
+```
+> 若自定义了 `COCKPIT_MODEL_CACHE_DIR` 和 `COCKPIT_CBM_BIN` 所在目录，首次安装可执行：
+> `node bin/zoom-cockpit.mjs setup --dir D:\zc_cache\bin --models-dir D:\zc_cache\models`
 
 ---
 
-## 8. 远端与本地的一处差异
+## 5. 标准开发与本地评测流水线
 
-本轮所有基准是在 **Windows** 上跑的（脚本里有 `.ps1` 分块驱动与 Windows 路径）。
-Python 脚本本身跨平台，换 Linux 时只需改路径常量；PowerShell 驱动可以不用，直接 `python run-swe-lite.py ... --shards 2 --shard 0` 两个进程并行即可。
+```powershell
+# 1. 静态契约门禁（检查语法、依赖白名单、版本号 3.0.0 同步、宿主无关边界）
+npm run lint
+
+# 2. 全量单元测试（Vitest）
+npm test
+
+# 3. 单条中英跨语言 + 双模型热推理真实冒烟（确认输出 JSON 含 "semanticModel" 与 "reranked": true）
+node bin/zoom-cockpit.mjs locate "删除缓存优惠券折扣税费计算" --root bench/fixtures/polyglot-shop --compact --with-symbols --context-pack
+
+# 4. 开跑公开基准（务必加上 --mode full --require-models，防止任何配置疏漏导致静默跑成 0 模型！）
+# 详细 7 大榜单分片命令请直接复制阅读：evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md
+```
 
 ---
 
-## 9. 交接文档索引
+## 6. 常见排坑速查
 
-| 想知道 | 文件 |
-|---|---|
-| 基准的全部结论与口径 | `evidence/RESULTS-authoritative-2026-11-30.md` |
-| 每题的原始数据 | `evidence/*/cases.jsonl` |
-| 哪些数字被推翻过（10 条） | `evidence/HANDOFF-2026-11-30.md` 第 9 节 |
-| 逐次跑批台账 | `evidence/TEST-LEDGER-2026-11-30.md` |
-| 怎么复现 | `evidence/REPRODUCE.md` |
-| 下一步改什么 | `evidence/06-提升方向-外部借鉴-2026-11-30.md` |
-| 历史施工蓝图（v2 架构 / v2.1 双档） | `docs/planning/01–04` |
-| 竞品与论文调研 | `docs/research/07-cockpit-products/` |
-| 第三方参考实现（Aider RepoMap） | `docs/reference/aider-repomap.py` |
-| 早期交接与优化说明（历史存档） | `docs/history/` |
+1. **跑出来的 `summary.json` 里 `local_models_ready: 0` / `reranked_applied: 0`？**
+   - 说明没装好模型或用了 `--mode zero-model`。现在加上 `--mode full --require-models` 后，未就绪会在第 0 秒直接报错拦截，绝不再白跑几小时！
+2. **并发跑批该开多大？**
+   - 在无独显核显迷你主机（如 16G~32G 内存、8 核 16 线程 CPU）上，每个常驻 Node Worker 会热驻留一套 ONNX 模型（约占 600MB~900MB 内存）。建议 **`--shards 2 --cbm-workers 2`**（总内存稳控在 2.5GB 内，且避免 CPU 线程争抢拖慢单题延迟）。
+3. **禁止提交进 Git 的目录**：
+   - `node_modules/`、源码快照目录（`_snap/`、`bench-repos/`）、索引与模型缓存目录、临时跑批日志 `*.log`。只需保留 `evidence/results-v3.0.*/**/summary.json`（及必要的抽样分析或压缩包）供复盘。

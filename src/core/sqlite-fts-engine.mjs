@@ -6,9 +6,11 @@ import { join, resolve } from 'node:path';
 import { sha256 } from '../shared/hash.mjs';
 import { CK_CACHE_SCHEMA, touchAndPruneCacheDir } from './cockpit-cache.mjs';
 
-const FTS_ENGINE_VERSION = 'zc-fts5-v7';
+const FTS_ENGINE_VERSION = 'zc-fts5-v8';
 const FTS_MEM_HANDLES = new Map();
-const FTS_MEM_MAX = 8;
+const FTS_MEM_MAX = 16;
+const LARGE_REPO_FAST_SYNC_THRESHOLD = 400;
+const WARM_SYNC_WINDOW_MS = 2500;
 const MAX_INDEX_FILE_BYTES = 524288; // 512 KB covers large modules like Django query.py without OOM on minified bundles
 const BM25_PLUS_DELTA = 0.15; // Lv & Zhai (CIKM 2011) lower-bound term presence constant for large multi-file repos
 const CORMACK_RRF_K = 60;
@@ -411,7 +413,7 @@ function openRepoFtsDb(projectRoot) {
       FTS_MEM_HANDLES.delete(oldestKey);
     }
   }
-  const entry = { db, root };
+  const entry = { db, root, lastSyncAtMs: 0, syncedCount: 0, syncedWithHandle: false, syncedFileSet: null };
   FTS_MEM_HANDLES.set(root, entry);
   return entry;
 }
@@ -494,7 +496,24 @@ function buildSinglePassBluirFields(file, lines, spans, tokenizeFn) {
   };
 }
 
-function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
+function syncRepoFtsChunks(repoHandle, files, tokenizeFn, handle = null) {
+  const db = repoHandle.db;
+  const projectRoot = repoHandle.root;
+  const nowMs = Date.now();
+  const hasCbm = Boolean(handle);
+
+  // Fast warm-burst path for large repositories (>400 files): avoids 5,000-15,000 statSync syscalls per query
+  if (
+    files.length >= LARGE_REPO_FAST_SYNC_THRESHOLD
+    && repoHandle.syncedCount >= files.length
+    && (!hasCbm || repoHandle.syncedWithHandle)
+    && nowMs - repoHandle.lastSyncAtMs < WARM_SYNC_WINDOW_MS
+    && repoHandle.syncedFileSet
+    && files.every((f) => repoHandle.syncedFileSet.has(f))
+  ) {
+    return;
+  }
+
   const metaRows = db.prepare('SELECT id, file, mtime_ms, size, sym_count FROM file_meta WHERE is_sentinel = 0').all();
   const metaMap = new Map(metaRows.map((r) => [r.file, r]));
   const staleFiles = [];
@@ -513,7 +532,13 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
     }
   }
 
-  if (staleFiles.length === 0) return;
+  if (staleFiles.length === 0) {
+    repoHandle.lastSyncAtMs = nowMs;
+    repoHandle.syncedCount = metaMap.size;
+    if (hasCbm) repoHandle.syncedWithHandle = true;
+    repoHandle.syncedFileSet = new Set(metaMap.keys());
+    return;
+  }
 
   const cbmSymsByFile = loadCbmSymbolsByFile(handle, staleFiles.map((s) => s.file));
   const delStructFts = db.prepare('DELETE FROM struct_fts WHERE rowid = ?');
@@ -583,6 +608,11 @@ function syncRepoFtsChunks(db, projectRoot, files, tokenizeFn, handle = null) {
       }
     }
     db.exec('COMMIT');
+    for (const s of staleFiles) metaMap.set(s.file, true);
+    repoHandle.lastSyncAtMs = Date.now();
+    repoHandle.syncedCount = metaMap.size;
+    if (hasCbm) repoHandle.syncedWithHandle = true;
+    repoHandle.syncedFileSet = new Set(metaMap.keys());
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* ignore */ }
     throw err;
@@ -621,10 +651,12 @@ function loadCorpusTermDfMap(db, terms) {
   try {
     const cntRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_meta WHERE is_sentinel = 0').get();
     totalDocs = Math.max(1, Number(cntRow?.cnt || 1));
-    if (terms.length > 0) {
-      const placeholders = terms.map(() => '?').join(',');
+    const batchSize = 120;
+    for (let offset = 0; offset < terms.length; offset += batchSize) {
+      const slice = terms.slice(offset, offset + batchSize);
+      const placeholders = slice.map(() => '?').join(',');
       for (const vocabTbl of ['body_vocab', 'struct_vocab']) {
-        const rows = db.prepare(`SELECT term, doc FROM ${vocabTbl} WHERE term IN (${placeholders})`).all(...terms);
+        const rows = db.prepare(`SELECT term, doc FROM ${vocabTbl} WHERE term IN (${placeholders})`).all(...slice);
         for (const r of rows) {
           const key = String(r.term);
           const docCnt = Math.max(0, Number(r.doc || 0));
@@ -645,13 +677,18 @@ function selectInformativeQueryTerms(rawItems, db, protectedSet = null) {
     const t = sanitizeFtsTerm(typeof item === 'string' ? item : item?.term);
     if (!t || seen.has(t)) continue;
     seen.add(t);
+    const isObj = typeof item === 'object' && item !== null;
+    const isCjk = isObj && item.isCjk !== undefined ? Boolean(item.isCjk) : /[\u4e00-\u9fff]/.test(t);
     dedup.push({
       term: t,
-      isCompound: Boolean(typeof item === 'object' && item?.isCompound),
-      isCjkGram: Boolean(typeof item === 'object' && item?.isCjkGram),
-      isProtected: Boolean(protectedSet?.has(t)) || Boolean(typeof item === 'object' && item?.isCompound)
+      isCompound: Boolean(isObj && item.isCompound),
+      isCjk,
+      isCjkGram: Boolean(isObj && item.isCjkGram),
+      isHeadline: Boolean(isObj && item.isHeadline),
+      isLexiconBridge: Boolean(isObj && item.isLexiconBridge),
+      isProtected: Boolean(protectedSet?.has(t)) || Boolean(isObj && (item.isCompound || item.isHeadline))
     });
-    if (dedup.length >= 128) break;
+    if (dedup.length >= 512) break;
   }
   if (dedup.length === 0) return { selected: [], idfByTerm: new Map(), totalDocs: 1, dfMap: new Map() };
 
@@ -664,19 +701,36 @@ function selectInformativeQueryTerms(rawItems, db, protectedSet = null) {
     return { ...d, df, idf };
   });
 
-  // Prune ultra-ubiquitous repo background noise (df > 60% of repo files) when query is verbose,
-  // while always preserving explicit symbols/compounds and ensuring at least 4 non-gram terms survive.
-  let filtered = scored;
-  if (totalDocs >= 25 && scored.length >= 5) {
-    const nonUbiquitous = scored.filter((d) => d.isProtected || d.df === 0 || (d.df / totalDocs) <= 0.60);
-    if (nonUbiquitous.filter((d) => !d.isCjkGram).length >= 3) {
+  // Corpus Existence Conservation: strictly separate in-corpus terms (df > 0) from out-of-vocabulary noise (df === 0)
+  // so pasted external UI/framework logs (e.g. 147 PyQt compounds with df=0) NEVER displace real repo tokens.
+  const inCorpus = scored.filter((d) => d.df > 0);
+  const outOfVocab = scored.filter((d) => d.df === 0);
+
+  if (inCorpus.length === 0) {
+    return {
+      selected: outOfVocab.filter((d) => !d.isCjkGram).slice(0, 24),
+      idfByTerm,
+      totalDocs,
+      dfMap
+    };
+  }
+
+  // Prune ultra-ubiquitous repo background noise (df > 60% of repo files) ONLY when >= 2 in-corpus non-CJK terms remain.
+  // Prevents dropping the sole English repo token (e.g. 'dubbo') when accompanied by df=0 CJK phrases.
+  let filtered = inCorpus;
+  if (totalDocs >= 25 && inCorpus.length >= 4) {
+    const nonUbiquitous = inCorpus.filter((d) => d.isHeadline || (d.df / totalDocs) <= 0.60);
+    const survivingCoreCount = nonUbiquitous.filter((d) => !d.isCjk && !d.isCjkGram && !d.isLexiconBridge).length;
+    if (survivingCoreCount >= 2) {
       filtered = nonUbiquitous;
     }
   }
 
-  // Rank by Corpus IDF rather than query repetition count so specific terms are never truncated on >64-term issues
+  // Rank in-corpus terms by structural priority + Corpus IDF so specific symbols and headline flags survive >64-term issues
   filtered.sort((a, b) => (
     Number(a.isCjkGram) - Number(b.isCjkGram)
+    || Number(a.isLexiconBridge) - Number(b.isLexiconBridge)
+    || Number(b.isHeadline) - Number(a.isHeadline)
     || Number(b.isProtected) - Number(a.isProtected)
     || b.idf - a.idf
     || a.term.localeCompare(b.term)
@@ -716,7 +770,7 @@ export function querySqliteFtsChunks(projectRoot, queryTerms, files, tokenizeFn,
     } else {
       const repoHandle = openRepoFtsDb(projectRoot);
       if (!repoHandle) return empty;
-      syncRepoFtsChunks(repoHandle.db, repoHandle.root, files, tokenizeFn, opts.handle || null);
+      syncRepoFtsChunks(repoHandle, files, tokenizeFn, opts.handle || null);
       db = repoHandle.db;
     }
     if (!db) return empty;

@@ -18,13 +18,18 @@ export const DEFAULT_HF_MIRRORS = [
 
 const VEC_ENGINE_VERSION = 'zc-vec-v1';
 const VEC_MEM_HANDLES = new Map();
-const VEC_MEM_MAX = 6;
+const VEC_MEM_MAX = 12;
+const LARGE_REPO_VEC_FAST_THRESHOLD = 400;
+const VEC_WARM_SYNC_WINDOW_MS = 2500;
 const MAX_CARD_READ_BYTES = 24576;
 const FALSE_ENV_RE = /^(?:0|false|no|off|disabled)$/i;
 
 let cachedSqliteCtor = undefined;
+let unifiedOrtMod = undefined;
 let staticSessionPromise = null;
 let rerankerSessionPromise = null;
+let lastStaticError = null;
+let lastRerankerError = null;
 
 function getDatabaseSyncCtor() {
   if (cachedSqliteCtor !== undefined) return cachedSqliteCtor;
@@ -116,7 +121,9 @@ export function checkLocalModelsStatus(customDir = null) {
       dir: rerankDir,
       onnxFile: rerankOnnx?.relPath || null,
       dtype: rerankOnnx?.dtype || null
-    }
+    },
+    ...(lastStaticError ? { lastStaticError } : {}),
+    ...(lastRerankerError ? { lastRerankerError } : {})
   };
 }
 
@@ -148,64 +155,90 @@ async function loadTransformersStrictOffline(modelsDir) {
   return mod;
 }
 
-async function getStaticEmbedPipeline() {
-  if (!isLocalModelsRuntimeEnabled()) return null;
-  const status = checkLocalModelsStatus();
-  if (!status.staticEmbed.ready) return null;
-  if (staticSessionPromise) return staticSessionPromise;
-
-  staticSessionPromise = (async () => {
+/**
+ * Resolves `onnxruntime-node` from `@huggingface/transformers`'s module graph first so Node never loads
+ * two different `libonnxruntime` / `onnxruntime.dll` native binaries into the same process (`ERR_DLOPEN_FAILED`).
+ */
+async function loadUnifiedOnnxAndTransformers(modelsDir) {
+  const tfMod = await loadTransformersStrictOffline(modelsDir);
+  if (!unifiedOrtMod) {
+    const rootReq = createRequire(import.meta.url);
     try {
-      const [{ AutoTokenizer }, ortMod] = await Promise.all([
-        loadTransformersStrictOffline(status.modelsDir),
-        import('onnxruntime-node')
-      ]);
-      const ort = ortMod.default || ortMod;
+      const tfEntry = rootReq.resolve('@huggingface/transformers');
+      const tfReq = createRequire(tfEntry);
+      const rawOrt = tfReq('onnxruntime-node');
+      unifiedOrtMod = rawOrt.default || rawOrt;
+    } catch {
+      const rawOrt = await import('onnxruntime-node');
+      unifiedOrtMod = rawOrt.default || rawOrt;
+    }
+  }
+  return { tfMod, ort: unifiedOrtMod };
+}
+
+function encodeTensorFeed(ort, encodedField, fallbackBatchLen, fallbackSeqLen) {
+  if (encodedField?.ort_tensor) return encodedField.ort_tensor;
+  if (encodedField?.data && encodedField?.dims) {
+    return new ort.Tensor(encodedField.type || 'int64', encodedField.data, encodedField.dims);
+  }
+  const zeros = new BigInt64Array(Math.max(1, fallbackBatchLen * fallbackSeqLen));
+  return new ort.Tensor('int64', zeros, [fallbackBatchLen, fallbackSeqLen]);
+}
+
+async function getStaticEmbedPipeline(customDir = null) {
+  if (!customDir && !isLocalModelsRuntimeEnabled()) return null;
+  const status = checkLocalModelsStatus(customDir);
+  if (!status.staticEmbed.ready) return null;
+  if (!customDir && staticSessionPromise) return staticSessionPromise;
+
+  const loader = (async () => {
+    try {
+      const { tfMod: { AutoTokenizer }, ort } = await loadUnifiedOnnxAndTransformers(status.modelsDir);
       const tokenizer = await AutoTokenizer.from_pretrained(STATIC_EMBED_MODEL_ID, {
         local_files_only: true
       });
       const hw = resolveOptimalExecutionDevice();
       const onnxAbs = join(status.staticEmbed.dir, status.staticEmbed.onnxFile);
-      // Static embedding lookup is ultra-fast on CPU (<2ms per batch) and avoids GPU PCIe/UMA transfer overhead
       const session = await ort.InferenceSession.create(onnxAbs, {
         executionProviders: ['cpu'],
         intraOpNumThreads: hw.threads,
         graphOptimizationLevel: 'all'
       });
+      lastStaticError = null;
       return { tokenizer, session, ort, modelId: STATIC_EMBED_MODEL_ID };
-    } catch {
-      staticSessionPromise = null;
+    } catch (err) {
+      lastStaticError = err?.message || String(err);
+      if (!customDir) staticSessionPromise = null;
       return null;
     }
   })();
-  return staticSessionPromise;
+
+  if (!customDir) staticSessionPromise = loader;
+  return loader;
 }
 
-async function getCrossRerankerPipeline() {
-  if (!isLocalModelsRuntimeEnabled()) return null;
-  const status = checkLocalModelsStatus();
+async function getCrossRerankerPipeline(customDir = null) {
+  if (!customDir && !isLocalModelsRuntimeEnabled()) return null;
+  const status = checkLocalModelsStatus(customDir);
   if (!status.crossReranker.ready) return null;
-  if (rerankerSessionPromise) return rerankerSessionPromise;
+  if (!customDir && rerankerSessionPromise) return rerankerSessionPromise;
 
-  rerankerSessionPromise = (async () => {
+  const loader = (async () => {
     try {
-      const { AutoTokenizer, AutoModelForSequenceClassification } = await loadTransformersStrictOffline(status.modelsDir);
+      const { tfMod: { AutoTokenizer, AutoModelForSequenceClassification }, ort } = await loadUnifiedOnnxAndTransformers(status.modelsDir);
       const tokenizer = await AutoTokenizer.from_pretrained(CROSS_RERANK_MODEL_ID, {
         local_files_only: true
       });
       const hw = resolveOptimalExecutionDevice();
       const dtype = status.crossReranker.dtype || 'q8';
-      let model = null;
-      let activeDevice = hw.primary;
-
-      // Quantized int8/q8 operators execute fastest on AVX2/VNNI CPU; fp16/fp32 benefit strongly from DirectML iGPU
+      const onnxAbs = join(status.crossReranker.dir, status.crossReranker.onnxFile);
       const tryDevices = (hw.primary === 'dml' && (dtype === 'fp16' || dtype === 'fp32'))
         ? ['dml', 'cpu']
         : (hw.primary === 'dml' && process.env.COCKPIT_ONNX_DEVICE === 'dml' ? ['dml', 'cpu'] : ['cpu']);
 
       for (const dev of tryDevices) {
         try {
-          model = await AutoModelForSequenceClassification.from_pretrained(CROSS_RERANK_MODEL_ID, {
+          const model = await AutoModelForSequenceClassification.from_pretrained(CROSS_RERANK_MODEL_ID, {
             local_files_only: true,
             dtype,
             device: dev,
@@ -214,23 +247,56 @@ async function getCrossRerankerPipeline() {
               graphOptimizationLevel: 'all'
             }
           });
-          activeDevice = dev;
-          break;
-        } catch {
-          model = null;
+          lastRerankerError = null;
+          return {
+            tokenizer,
+            model,
+            session: null,
+            ort,
+            dtype,
+            device: dev,
+            modelId: CROSS_RERANK_MODEL_ID
+          };
+        } catch (err) {
+          lastRerankerError = err?.message || String(err);
         }
       }
-      if (!model) {
-        rerankerSessionPromise = null;
-        return null;
+
+      // Direct ORT session fallback handles custom architectures (e.g. XLMRobertaFlashForSequenceClassification) or non-standard ONNX paths
+      for (const dev of tryDevices) {
+        try {
+          const providers = dev === 'dml' ? ['dml', 'cpu'] : ['cpu'];
+          const session = await ort.InferenceSession.create(onnxAbs, {
+            executionProviders: providers,
+            intraOpNumThreads: hw.threads,
+            graphOptimizationLevel: 'all'
+          });
+          lastRerankerError = null;
+          return {
+            tokenizer,
+            model: null,
+            session,
+            ort,
+            dtype,
+            device: dev,
+            modelId: CROSS_RERANK_MODEL_ID
+          };
+        } catch (err) {
+          lastRerankerError = err?.message || String(err);
+        }
       }
-      return { tokenizer, model, dtype, device: activeDevice, modelId: CROSS_RERANK_MODEL_ID };
-    } catch {
-      rerankerSessionPromise = null;
+
+      if (!customDir) rerankerSessionPromise = null;
+      return null;
+    } catch (err) {
+      lastRerankerError = err?.message || String(err);
+      if (!customDir) rerankerSessionPromise = null;
       return null;
     }
   })();
-  return rerankerSessionPromise;
+
+  if (!customDir) rerankerSessionPromise = loader;
+  return loader;
 }
 
 function l2NormalizeFloat32(vec, offset, dim) {
@@ -254,9 +320,9 @@ function quantizeUnitVecToInt8(unitVec) {
   return q;
 }
 
-export async function embedTextsStatic(texts, { maxChars = 768 } = {}) {
+export async function embedTextsStatic(texts, { maxChars = 768, modelsDir = null } = {}) {
   if (!Array.isArray(texts) || texts.length === 0) return null;
-  const pipe = await getStaticEmbedPipeline();
+  const pipe = await getStaticEmbedPipeline(modelsDir);
   if (!pipe) return null;
   const { tokenizer, session, ort } = pipe;
   const inputNames = session.inputNames || ['input_ids'];
@@ -274,11 +340,11 @@ export async function embedTextsStatic(texts, { maxChars = 768 } = {}) {
       const offsets = new BigInt64Array(batch.length);
       for (let i = 0; i < batch.length; i++) {
         offsets[i] = BigInt(flatIds.length);
-        const ids = tokenizer.encode(batch[i]).slice(0, 256);
-        for (const id of ids) flatIds.push(BigInt(id));
+        const rawIds = tokenizer.encode(batch[i]).slice(0, 256);
+        const safeIds = rawIds.length > 0 ? rawIds : [0];
+        for (const id of safeIds) flatIds.push(BigInt(id));
       }
       const idArr = BigInt64Array.from(flatIds.length > 0 ? flatIds : [0n]);
-      // Model2Vec exports vary between 1D [totalTokens] and 2D; check input metadata if available
       feeds.input_ids = new ort.Tensor('int64', idArr, [idArr.length]);
       feeds.offsets = new ort.Tensor('int64', offsets, [offsets.length]);
     } else {
@@ -287,13 +353,9 @@ export async function embedTextsStatic(texts, { maxChars = 768 } = {}) {
         truncation: true,
         max_length: 256
       });
+      const seqLen = encoded.input_ids?.dims?.[1] || 1;
       for (const name of inputNames) {
-        if (encoded[name]?.ort_tensor) {
-          feeds[name] = encoded[name].ort_tensor;
-        } else if (encoded[name]) {
-          const t = encoded[name];
-          feeds[name] = new ort.Tensor(t.type || 'int64', t.data, t.dims);
-        }
+        feeds[name] = encodeTensorFeed(ort, encoded[name], batch.length, seqLen);
       }
     }
 
@@ -382,7 +444,7 @@ function openRepoVecDb(projectRoot) {
         VEC_MEM_HANDLES.delete(oldest);
       }
     }
-    const entry = { db, root, memRows: null };
+    const entry = { db, root, memRows: null, lastSyncAtMs: 0 };
     VEC_MEM_HANDLES.set(root, entry);
     return entry;
   } catch {
@@ -411,26 +473,38 @@ export async function searchRepoStaticSemantic(projectRoot, query, files, opts =
   const handle = openRepoVecDb(projectRoot);
   if (!handle) return { applied: false, ranked: [] };
 
-  const existingRows = handle.db.prepare('SELECT file, mtime_ms, size, dim, qvec FROM file_vecs').all();
-  const byFile = new Map();
-  for (const r of existingRows) {
-    byFile.set(r.file, {
-      mtimeMs: Number(r.mtime_ms),
-      size: Number(r.size),
-      dim: Number(r.dim),
-      qvec: new Int8Array(r.qvec.buffer, r.qvec.byteOffset, r.qvec.byteLength)
-    });
+  let byFile = handle.memRows;
+  if (!byFile) {
+    const existingRows = handle.db.prepare('SELECT file, mtime_ms, size, dim, qvec FROM file_vecs').all();
+    byFile = new Map();
+    for (const r of existingRows) {
+      byFile.set(r.file, {
+        mtimeMs: Number(r.mtime_ms),
+        size: Number(r.size),
+        dim: Number(r.dim),
+        qvec: new Int8Array(r.qvec.buffer, r.qvec.byteOffset, r.qvec.byteLength)
+      });
+    }
+    handle.memRows = byFile;
   }
 
+  const nowMs = Date.now();
+  const skipStatScan = files.length >= LARGE_REPO_VEC_FAST_THRESHOLD
+    && nowMs - handle.lastSyncAtMs < VEC_WARM_SYNC_WINDOW_MS
+    && files.every((f) => byFile.has(f));
+
   const stale = [];
-  for (const file of files) {
-    try {
-      const st = statSync(join(projectRoot, file));
-      const prev = byFile.get(file);
-      if (!prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size) {
-        stale.push({ file, mtimeMs: st.mtimeMs, size: st.size });
-      }
-    } catch { /* skip missing */ }
+  if (!skipStatScan) {
+    for (const file of files) {
+      try {
+        const st = statSync(join(projectRoot, file));
+        const prev = byFile.get(file);
+        if (!prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size) {
+          stale.push({ file, mtimeMs: st.mtimeMs, size: st.size });
+        }
+      } catch { /* skip missing */ }
+    }
+    if (stale.length === 0) handle.lastSyncAtMs = nowMs;
   }
 
   if (stale.length > 0) {
@@ -454,6 +528,7 @@ export async function searchRepoStaticSemantic(projectRoot, query, files, opts =
           });
         }
         handle.db.exec('COMMIT');
+        handle.lastSyncAtMs = Date.now();
       } catch (err) {
         try { handle.db.exec('ROLLBACK'); } catch { /* ignore */ }
         throw err;
@@ -504,6 +579,33 @@ function sigmoid(x) {
   return z / (1 + z);
 }
 
+async function runCrossRerankerLogits(pipe, qBatch, docBatch) {
+  const inputs = await pipe.tokenizer(qBatch, {
+    text_pair: docBatch,
+    padding: true,
+    truncation: true,
+    max_length: 768
+  });
+  if (pipe.model) {
+    const output = await pipe.model(inputs);
+    return {
+      logitsData: output.logits.data,
+      numLabels: output.logits.dims?.[1] || 1
+    };
+  }
+  const seqLen = inputs.input_ids?.dims?.[1] || 1;
+  const feeds = {};
+  for (const name of (pipe.session.inputNames || ['input_ids', 'attention_mask'])) {
+    feeds[name] = encodeTensorFeed(pipe.ort, inputs[name], qBatch.length, seqLen);
+  }
+  const outMap = await pipe.session.run(feeds);
+  const firstOut = outMap[pipe.session.outputNames[0]];
+  return {
+    logitsData: firstOut.data,
+    numLabels: firstOut.dims?.[1] || 1
+  };
+}
+
 /**
  * Stage 4: 100% Local Offline Cross-Encoder Reranker (`jina-reranker-v2-base-multilingual`).
  * Scores condensed AST cards for the top-N candidates and fuses via unweighted Cormack RRF(k=60).
@@ -514,7 +616,13 @@ export async function rerankCandidatesLocal(projectRoot, query, candidates, opts
     return { applied: false, candidates: list };
   }
   const pipe = await getCrossRerankerPipeline();
-  if (!pipe) return { applied: false, candidates: list, rerankFallbackReason: 'local_model_not_installed' };
+  if (!pipe) {
+    return {
+      applied: false,
+      candidates: list,
+      rerankFallbackReason: lastRerankerError ? `local_model_load_failed:${lastRerankerError}` : 'local_model_not_installed'
+    };
+  }
 
   const topN = Math.min(list.length, Math.max(2, Number(opts.rerankTop) || Number(process.env.COCKPIT_RERANKER_TOP_N) || 20));
   const { slice, documents } = packRerankCandidates(projectRoot, list, query, {
@@ -531,15 +639,7 @@ export async function rerankCandidatesLocal(projectRoot, query, candidates, opts
     for (let i = 0; i < documents.length; i += batchSize) {
       const docBatch = documents.slice(i, i + batchSize);
       const qBatch = new Array(docBatch.length).fill(cleanQuery);
-      const inputs = await pipe.tokenizer(qBatch, {
-        text_pair: docBatch,
-        padding: true,
-        truncation: true,
-        max_length: 768
-      });
-      const output = await pipe.model(inputs);
-      const logitsData = output.logits.data;
-      const numLabels = output.logits.dims?.[1] || 1;
+      const { logitsData, numLabels } = await runCrossRerankerLogits(pipe, qBatch, docBatch);
       for (let b = 0; b < docBatch.length; b++) {
         const rawLogit = Number(logitsData[b * numLabels] || 0);
         rawItems.push({
@@ -563,6 +663,45 @@ export async function rerankCandidatesLocal(projectRoot, query, candidates, opts
       candidates: list,
       rerankFallbackReason: `local_onnx_error:${err?.message || 'unknown'}`
     };
+  }
+}
+
+/**
+ * Runs an end-to-end offline ONNX inference smoke check across both installed models.
+ * Verifies that `onnxruntime-node` + `@huggingface/transformers` + tokenizers + model weights execute cleanly.
+ */
+export async function verifyLocalModelsSmokeTest(customDir = null) {
+  const status = checkLocalModelsStatus(customDir);
+  if (!status.ready) {
+    return { ok: false, error: 'models_not_downloaded', status };
+  }
+  try {
+    const vecs = await embedTextsStatic(['缓存失效 cache invalidation', 'function evictExpiredCache() {}'], {
+      modelsDir: status.modelsDir
+    });
+    if (!vecs || vecs.length !== 2 || !(vecs[0].length > 0)) {
+      return { ok: false, error: `static_embed_failed:${lastStaticError || 'empty_vectors'}`, status };
+    }
+    const pipe = await getCrossRerankerPipeline(status.modelsDir);
+    if (!pipe) {
+      return { ok: false, error: `cross_reranker_failed:${lastRerankerError || 'pipeline_null'}`, status };
+    }
+    const { logitsData } = await runCrossRerankerLogits(
+      pipe,
+      ['cache invalidation', 'cache invalidation'],
+      ['export function evictCacheEntry(key) {}', 'export function formatCurrencyLabel(n) {}']
+    );
+    if (!logitsData || logitsData.length < 2) {
+      return { ok: false, error: 'cross_reranker_empty_logits', status };
+    }
+    return {
+      ok: true,
+      embedDim: vecs[0].length,
+      rerankDevice: pipe.device,
+      rerankDtype: pipe.dtype
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err), status };
   }
 }
 
@@ -590,7 +729,17 @@ async function probeMirrorHost(baseUrl, modelId, timeoutMs = 4500) {
 function selectModelFilesToDownload(siblings, preferQuantized = true) {
   const names = new Set((siblings || []).map((s) => s?.rfilename).filter(Boolean));
   const files = [];
-  for (const metaFile of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json']) {
+  for (const metaFile of [
+    'config.json',
+    'tokenizer.json',
+    'tokenizer_config.json',
+    'special_tokens_map.json',
+    'sentencepiece.bpe.model',
+    'vocab.txt',
+    'vocab.json',
+    'merges.txt',
+    'added_tokens.json'
+  ]) {
     if (names.has(metaFile)) files.push(metaFile);
   }
   const onnxOrder = preferQuantized
@@ -609,7 +758,9 @@ function selectModelFilesToDownload(siblings, preferQuantized = true) {
 
   const chosenOnnx = onnxOrder.find((f) => names.has(f)) || 'onnx/model.onnx';
   files.push(chosenOnnx);
-  if (names.has(`${chosenOnnx}_data`)) files.push(`${chosenOnnx}_data`);
+  for (const dataCandidate of [`${chosenOnnx}_data`, `${chosenOnnx}.data`]) {
+    if (names.has(dataCandidate)) files.push(dataCandidate);
+  }
   return files;
 }
 
@@ -715,10 +866,13 @@ export async function provisionLocalModels({
   staticSessionPromise = null;
   rerankerSessionPromise = null;
   const finalStatus = checkLocalModelsStatus(modelsDir);
+  const smoke = finalStatus.ready ? await verifyLocalModelsSmokeTest(modelsDir) : { ok: false, error: 'not_ready' };
   return {
-    ok: finalStatus.ready,
+    ok: Boolean(finalStatus.ready && smoke.ok),
     source: downloadedFrom.length > 0 ? downloadedFrom.map((d) => `${d.modelId}@${d.mirror}`).join(', ') : 'cached',
     hardware: resolveOptimalExecutionDevice(),
+    smokeTest: smoke,
+    ...(smoke.ok ? {} : { error: `ONNX 离线推理自检未通过：${smoke.error}` }),
     status: finalStatus
   };
 }

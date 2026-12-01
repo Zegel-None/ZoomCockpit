@@ -6,11 +6,12 @@ import {
   rankStructuredPathChannel
 } from './stacktrace-signals.mjs';
 import { extractRm3FeedbackTerms, querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
+import { expandCjkSoftwareTerms } from './cjk-code-lexicon.mjs';
 
 const BODY_CACHE = new Map();
 const BODY_CACHE_MAX = 4096;
 const MAX_BODY_BYTES = 65536;
-const MAX_QUERY_TERMS = 112;
+const MAX_QUERY_TERMS = 512;
 const CORMACK_RRF_K = 60;
 const SEEN_EPSILON = 1e-9;
 
@@ -21,6 +22,8 @@ const NON_TELEMETRY_HEADING_RE = /^\s*(?:#{1,6}\s+\S|\*\*[A-Za-z][^*\n]{2,60}\*\
 const TELEMETRY_LINE_RE = /^\s*(?:[a-z0-9_-]{4,24}:\d{6,14}|(?:cpu|gpu\s+status|memory\s*\(system\)|load\s*\(avg\)|vm|process\s+argv|screen\s+reader|remote)\s*:.+|(?:windows_nt|darwin|linux)\s+(?:x64|x86|arm64|aarch64)\b.*|\d+\.\d+\.\d+(?:-[a-z0-9.]+)?(?:\s*\([^)]+\))?)\s*$/i;
 const STACK_OR_ERROR_LINE_RE = /^\s*(?:at\s+\S+|File\s+"[^"]+",\s+line\s+\d+|Traceback\s+\(most recent call last\):|[A-Z][A-Za-z0-9_.]*(?:Error|Exception|Panic):)/;
 const AUX_NON_CORE_PATH_RE = /(?:^|\/)(?:docs?|documentation|examples?|samples?|sandbox|galleries|benchmarks?|demos?|testdata|third_party|externals?|attic|website|site|fixtures|migrations\/0\d{3}_[^/]*)(?:\/|$)|\.min\.[cm]?js$/i;
+const CONFIG_OR_DOC_FILE_RE = /(?:^|\/)(?:Dockerfile(?:\.[A-Za-z0-9_.-]+)?|Makefile|CMakeLists\.txt)$|\.(?:toml|ya?ml|json|xml|gradle|properties|ini|cfg|conf|md|rst|html?)$/i;
+const CONFIG_OR_DOC_INTENT_RE = /\b(?:pyproject|cargo\.toml|go\.mod|pom\.xml|pom|maven|gradle|cmake|makefile|dockerfile|package\.json|tsconfig|requirements\.txt|dependenc(?:y|ies)|semver|bom|manifest|workflow|github\s+actions|i18n|locale|translations?|readme|documentation|yaml|yml|toml|properties|html|template)\b|依赖版本|构建配置|国际化|多语言|文档/i;
 
 export const BODY_STOP_WORDS = new Set([
   'the', 'a', 'an', 'to', 'of', 'and', 'or', 'for', 'in', 'on', 'at', 'by',
@@ -102,17 +105,42 @@ export function purifyIssueQuery(rawQuery) {
   return joined || raw;
 }
 
+export function isConfigOrDocCandidateFile(relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  return Boolean(norm && CONFIG_OR_DOC_FILE_RE.test(norm));
+}
+
+export function hasConfigOrDocIntent(rawQuery, signals = null) {
+  if (signals?.hasConfigIntent !== undefined) return Boolean(signals.hasConfigIntent);
+  const q = String(rawQuery || '');
+  if (CONFIG_OR_DOC_INTENT_RE.test(q)) return true;
+  for (const p of [...(signals?.explicitPaths || []), ...(signals?.basenames || [])]) {
+    if (CONFIG_OR_DOC_FILE_RE.test(p)) return true;
+  }
+  return false;
+}
+
 export function isSecondaryNonCoreFile(relPath, signals = null, { includeAux = false } = {}) {
   if (includeAux) return false;
   const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!AUX_NON_CORE_PATH_RE.test(norm)) return false;
+  const isAuxDir = AUX_NON_CORE_PATH_RE.test(norm);
+  const isCfgOrDoc = isConfigOrDocCandidateFile(norm);
+  if (!isAuxDir && !isCfgOrDoc) return false;
+
   const low = norm.toLowerCase();
+  const base = low.includes('/') ? low.slice(low.lastIndexOf('/') + 1) : low;
   if (signals) {
     for (const p of signals.explicitPaths || []) {
       if (low === p || low.endsWith(`/${p}`)) return false;
     }
     for (const p of signals.stackFiles || []) {
       if (low === p || low.endsWith(`/${p}`)) return false;
+    }
+    for (const b of signals.basenames || []) {
+      if (base === b && !isAuxDir) return false;
+    }
+    if (isCfgOrDoc && !isAuxDir && signals.hasConfigIntent) {
+      return false;
     }
   }
   return true;
@@ -143,30 +171,30 @@ export function tokenizeDualText(rawText, { includeCjkGrams = false, keepMeta = 
   for (const m of text.matchAll(/[A-Za-z0-9_]+|[\u4e00-\u9fff]+/g)) {
     const raw = m[0];
     if (raw.charCodeAt(0) > 127) {
-      out.push(keepMeta ? { term: raw, isCompound: false, isCjkGram: false } : raw);
+      out.push(keepMeta ? { term: raw, isCompound: false, isCjk: true, isCjkGram: false } : raw);
       if (includeCjkGrams && raw.length >= 4) {
         for (let i = 0; i <= raw.length - 2; i++) {
           const gram = raw.slice(i, i + 2);
-          out.push(keepMeta ? { term: gram, isCompound: false, isCjkGram: true } : gram);
+          out.push(keepMeta ? { term: gram, isCompound: false, isCjk: true, isCjkGram: true } : gram);
         }
       }
       continue;
     }
     if (/^\d+$/.test(raw)) {
       if (raw.length >= 3 && raw.length <= 6) {
-        out.push(keepMeta ? { term: raw, isCompound: false, isCjkGram: false } : raw);
+        out.push(keepMeta ? { term: raw, isCompound: false, isCjk: false, isCjkGram: false } : raw);
       }
       continue;
     }
     const low = raw.toLowerCase();
     const compound = isCompoundIdentifier(raw);
     if (low.length >= 2 && !BODY_STOP_WORDS.has(low)) {
-      out.push(keepMeta ? { term: low, isCompound: compound, isCjkGram: false } : low);
+      out.push(keepMeta ? { term: low, isCompound: compound, isCjk: false, isCjkGram: false } : low);
     }
     if (compound) {
       for (const sub of splitSubwords(raw)) {
         if (sub.length >= 2 && sub !== low && !/^\d+$/.test(sub) && !BODY_STOP_WORDS.has(sub)) {
-          out.push(keepMeta ? { term: sub, isCompound: false, isCjkGram: false } : sub);
+          out.push(keepMeta ? { term: sub, isCompound: false, isCjk: false, isCjkGram: false } : sub);
         }
       }
     }
@@ -194,6 +222,7 @@ export function extractQuerySignals(query) {
 
   const entityWhole = new Set(stackSymbols);
   const entitySub = new Set();
+  const headlineTerms = new Set();
 
   const recordEntity = (ident) => {
     const low = ident.toLowerCase();
@@ -205,9 +234,30 @@ export function extractQuerySignals(query) {
     }
   };
 
+  // Preserve issue title / first 3 non-empty summary lines so pasted external logs never crowd out core intent terms
+  const nonEmptyLines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('```'));
+  for (const line of nonEmptyLines.slice(0, 3)) {
+    for (const tok of tokenizeDualText(line, { includeCjkGrams: false })) {
+      if (tok.length >= 2) headlineTerms.add(tok);
+    }
+  }
+
   for (const m of raw.matchAll(/`([^`\n]{2,140})`/g)) {
     for (const id of m[1].matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
-      if (id[0].length >= 3 && !CODE_EXT_SET.has(id[0].toLowerCase())) recordEntity(id[0]);
+      const low = id[0].toLowerCase();
+      if (id[0].length >= 3 && !CODE_EXT_SET.has(low)) {
+        recordEntity(id[0]);
+        if (!BODY_STOP_WORDS.has(low)) headlineTerms.add(low);
+      }
+    }
+  }
+  // CLI long options (e.g. `--recursive=y`, `--ignore-paths`) map directly to config/CLI option identifiers
+  for (const m of raw.matchAll(/(?:^|[\s"'`(])--([A-Za-z][A-Za-z0-9_-]{2,48})/g)) {
+    for (const part of m[1].split(/[-_]+/)) {
+      if (part.length >= 3 && !BODY_STOP_WORDS.has(part.toLowerCase())) {
+        recordEntity(part);
+        headlineTerms.add(part.toLowerCase());
+      }
     }
   }
   for (const m of raw.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*(?:(?:\.|::)[A-Za-z_][A-Za-z0-9_]*)+)\b/g)) {
@@ -228,6 +278,7 @@ export function extractQuerySignals(query) {
     || stackFrames.some((f) => f.lang !== 'diagnostic')
     || stackFiles.length >= 2;
   const hasCjk = /[\u4e00-\u9fff]/.test(raw);
+  const hasConfigIntent = hasConfigOrDocIntent(raw, { explicitPaths, basenames });
   // BLIZZARD query regime: ST (Stack Trace), PE (Program Entities), NL (Natural Language / Cross-Lingual)
   const regime = hasStackTrace ? 'ST' : (entityWhole.size > 0 ? 'PE' : 'NL');
 
@@ -235,6 +286,8 @@ export function extractQuerySignals(query) {
     purifiedQuery: raw,
     regime,
     hasCjk,
+    hasConfigIntent,
+    headlineTerms,
     explicitPaths,
     stackFiles,
     stackFrames,
@@ -349,22 +402,50 @@ export function readCachedBodyDoc(absPath, maxBytes = MAX_BODY_BYTES) {
   return entry;
 }
 
-function collectDistinctQueryTerms(query) {
+function collectDistinctQueryTerms(query, signals = null) {
+  const headlineSet = signals?.headlineTerms || null;
   const tokens = tokenizeDualText(query, { includeCjkGrams: true, keepMeta: true });
   const map = new Map();
   for (const item of tokens) {
     const prev = map.get(item.term);
+    const isHeadline = Boolean(headlineSet?.has(item.term));
     if (!prev) {
-      map.set(item.term, { term: item.term, isCompound: item.isCompound, isCjkGram: item.isCjkGram, count: 1 });
+      map.set(item.term, {
+        term: item.term,
+        isCompound: item.isCompound,
+        isCjk: Boolean(item.isCjk),
+        isCjkGram: item.isCjkGram,
+        isHeadline,
+        isLexiconBridge: false,
+        count: 1
+      });
     } else {
       prev.count++;
       if (item.isCompound) prev.isCompound = true;
+      if (isHeadline) prev.isHeadline = true;
       if (!item.isCjkGram) prev.isCjkGram = false;
     }
   }
-  // Prefer full identifiers and non-CJK-gram words first when query exceeds 64 unique terms
+  if (signals?.hasCjk || /[\u4e00-\u9fff]/.test(query)) {
+    for (const eng of expandCjkSoftwareTerms(query)) {
+      if (!map.has(eng) && !BODY_STOP_WORDS.has(eng)) {
+        map.set(eng, {
+          term: eng,
+          isCompound: false,
+          isCjk: false,
+          isCjkGram: false,
+          isHeadline: false,
+          isLexiconBridge: true,
+          count: 1
+        });
+      }
+    }
+  }
+  // Preserve headline/backticked terms first so large pasted external logs cannot evict core issue keywords
   const list = [...map.values()].sort((a, b) => (
     Number(a.isCjkGram) - Number(b.isCjkGram)
+    || Number(a.isLexiconBridge) - Number(b.isLexiconBridge)
+    || Number(b.isHeadline) - Number(a.isHeadline)
     || Number(b.isCompound) - Number(a.isCompound)
     || b.count - a.count
     || a.term.localeCompare(b.term)
@@ -375,7 +456,7 @@ function collectDistinctQueryTerms(query) {
 export function scoreBodyBm25(projectRoot, query, files, opts = {}) {
   const signals = opts.signals || extractQuerySignals(query);
   const purified = signals.purifiedQuery || purifyIssueQuery(query);
-  const terms = collectDistinctQueryTerms(purified);
+  const terms = collectDistinctQueryTerms(purified, signals);
   const totalFiles = files.length;
   if (totalFiles === 0 || (terms.length === 0 && signals.explicitPaths.length === 0 && signals.stackFiles.length === 0 && signals.basenames.length === 0)) {
     return {

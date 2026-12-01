@@ -3,6 +3,8 @@ export * from './cockpit-cache.mjs';
 export * from './cbm-export-truth.mjs';
 export * from './cbm-edge-trust.mjs';
 export * from './cockpit-cbm.mjs';
+export * from './cjk-code-lexicon.mjs';
+export * from './git-cochange.mjs';
 export * from './stacktrace-signals.mjs';
 export * from './sqlite-fts-engine.mjs';
 export * from './body-bm25.mjs';

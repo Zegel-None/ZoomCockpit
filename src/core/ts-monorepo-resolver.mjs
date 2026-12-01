@@ -209,9 +209,12 @@ function resolveSpecToFileIdx(fromFile, spec, ctx) {
   return -1;
 }
 
+const LOCAL_DECL_IN_BARREL_RE = /(?:^|\n)\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var|interface|type|enum)\s+[A-Za-z_$]/;
+
 /**
- * Extracts resolved cross-package / tsconfig-alias / barrel-penetrated edges (`{ u, v, count }`)
+ * Extracts resolved cross-package / tsconfig-alias / 2-hop barrel-penetrated edges (`{ u, v, count }`)
  * for TS/JS/Svelte/Vue repositories where standard relative-path resolution misses monorepo hops.
+ * Also attaches `edges.pureBarrelTargets` (`Map<barrelFile, string[]>`) for pass-through barrel demotion.
  */
 export function buildTsMonorepoEdges(projectRoot, files, fileIdxMap) {
   if (!projectRoot || !existsSync(projectRoot) || !Array.isArray(files) || files.length === 0) return [];
@@ -234,19 +237,49 @@ export function buildTsMonorepoEdges(projectRoot, files, fileIdxMap) {
   }
   const ctx = { fileIdxMap, noExtMap, workspacePkgs, aliases };
 
-  // Pre-scan barrel index files (`index.ts` / `index.js`) for 1-hop `export ... from './Sub'` forwarding
-  const barrelTargets = new Map();
+  // Pre-scan barrel index files (`index.ts` / `index.js`) for 1-hop and 2-hop `export ... from './Sub'` forwarding
+  const directBarrelTargets = new Map();
+  const pureBarrelSet = new Set();
   for (const idx of tsJsIndices) {
     const f = files[idx];
     if (!BARREL_BASENAME_RE.test(f)) continue;
     const raw = readUtf8Head(join(projectRoot, f), 12288);
     if (!raw) continue;
     const targets = [];
-    for (const m of raw.matchAll(/\bexport\s+(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g)) {
+    for (const m of raw.matchAll(/\bexport\s+(?:\*|\{[^}]*\}|type\s+\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g)) {
       const targetIdx = resolveSpecToFileIdx(f, m[1], ctx);
       if (targetIdx >= 0 && targetIdx !== idx) targets.push(targetIdx);
     }
-    if (targets.length > 0 && targets.length <= 16) barrelTargets.set(idx, targets);
+    if (targets.length > 0 && targets.length <= 24) {
+      directBarrelTargets.set(idx, targets);
+      if (!LOCAL_DECL_IN_BARREL_RE.test(raw)) {
+        pureBarrelSet.add(idx);
+      }
+    }
+  }
+
+  // Expand 2-hop barrel chains (e.g. packages/pkg/index.ts -> packages/pkg/src/index.ts -> packages/pkg/src/Widget.tsx)
+  const barrelTargets = new Map();
+  const pureBarrelTargets = new Map();
+  for (const [bIdx, hop1List] of directBarrelTargets.entries()) {
+    const expanded = new Set();
+    for (const h1 of hop1List) {
+      const hop2List = directBarrelTargets.get(h1);
+      if (hop2List) {
+        for (const h2 of hop2List) {
+          if (h2 !== bIdx) expanded.add(h2);
+        }
+      } else {
+        expanded.add(h1);
+      }
+    }
+    const finalList = [...expanded].slice(0, 24);
+    if (finalList.length > 0) {
+      barrelTargets.set(bIdx, finalList);
+      if (pureBarrelSet.has(bIdx)) {
+        pureBarrelTargets.set(files[bIdx], finalList.map((ti) => files[ti]));
+      }
+    }
   }
 
   if (aliases.length === 0 && workspacePkgs.size === 0 && barrelTargets.size === 0) {
@@ -267,7 +300,6 @@ export function buildTsMonorepoEdges(projectRoot, files, fileIdxMap) {
     for (const m of raw.matchAll(/(?:import|export)\s+(?:[^;\n]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
       const spec = m[1] || m[2];
       if (!spec) continue;
-      // Skip plain relative imports unless they land on a barrel index file that needs 1-hop penetration
       const v = resolveSpecToFileIdx(f, spec, ctx);
       if (v < 0 || v === u) continue;
       if (!spec.startsWith('.')) bump(u, v);
@@ -278,11 +310,17 @@ export function buildTsMonorepoEdges(projectRoot, files, fileIdxMap) {
     }
   }
 
+  // Also link pure barrel files directly to their concrete implementation targets so graph walks escape empty barrels
+  for (const [bIdx, forwarded] of barrelTargets.entries()) {
+    for (const concreteIdx of forwarded) bump(bIdx, concreteIdx);
+  }
+
   const edges = [];
   for (const [key, count] of pairCounts.entries()) {
     const [uStr, vStr] = key.split(':');
     edges.push({ u: Number(uStr), v: Number(vStr), count });
   }
+  edges.pureBarrelTargets = pureBarrelTargets;
 
   if (MONO_CACHE.size >= MONO_CACHE_MAX) {
     const oldest = MONO_CACHE.keys().next().value;

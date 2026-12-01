@@ -10,7 +10,8 @@ import { checkCbmStatus, runSetupCbm } from '../setup-cbm.mjs';
 const BOOL_FLAGS = new Set([
   'json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source',
   'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests',
-  'include-aux', 'context-pack', 'with-symbols', 'rerank', 'no-rerank', 'skip-models'
+  'include-aux', 'context-pack', 'with-symbols', 'rerank', 'no-rerank', 'no-semantic',
+  'zero-model', 'skip-models'
 ]);
 
 export const STANDALONE_HELP = [
@@ -18,12 +19,12 @@ export const STANDALONE_HELP = [
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
   '  brief [--focus <文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口或任务焦点地图',
-  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--include-aux] [--context-pack] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank|--no-rerank [--rerank-top <n>]]',
+  '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--include-aux] [--context-pack] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank|--no-rerank|--no-semantic|--zero-model [--rerank-top <n>]]',
   '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
   '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json|--compact]  分析多跳调用链与关联单测命令',
-  '  setup [--check] [--dir <安装目录>] [--models-dir <模型缓存目录>] [--model-dir <离线模型源目录>] [--mirror <镜像URL>] [--skip-models] [--json]  检测或自动安装 CBM 图谱引擎与本地多语言量化 ONNX 双模型',
+  '  setup [--check] [--dir <安装目录>] [--models-dir <模型缓存目录>] [--model-dir <离线模型源目录>] [--mirror <镜像URL>] [--skip-models] [--json]  检测或自动安装 CBM 图谱引擎与本地多语言量化 ONNX 双模型（含推理冒烟自检）',
   '  mcp [--root <仓库路径>] [--require-root]                 启动常驻热内存 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
 ].join('\n');
 
@@ -65,7 +66,9 @@ function buildLocateOpts(flags, pos, adapter) {
   const changed = typeof flags.changed === 'string'
     ? flags.changed.split(',').map((s) => s.trim()).filter(Boolean)
     : undefined;
-  const rerank = flags['no-rerank'] ? false : (flags.rerank ? true : undefined);
+  const zeroModel = Boolean(flags['zero-model']);
+  const rerank = (flags['no-rerank'] || zeroModel) ? false : (flags.rerank ? true : undefined);
+  const semanticRecall = (flags['no-semantic'] || zeroModel) ? false : undefined;
   return {
     adapter,
     query: pos.slice(1).join(' '),
@@ -82,6 +85,8 @@ function buildLocateOpts(flags, pos, adapter) {
     includeAux: Boolean(flags['include-aux']),
     contextPack: Boolean(flags['context-pack']),
     withSymbols: Boolean(flags['with-symbols']),
+    localModels: zeroModel ? false : undefined,
+    semanticRecall,
     rerank,
     rerankTop: flags['rerank-top']
   };
@@ -125,7 +130,11 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
     const st = checkCbmStatus(root);
     return {
       exitCode: st.installed ? 0 : 1,
-      stdout: flags.json ? JSON.stringify(st, null, 2) : (st.installed ? `已就绪：${st.binaryPath}` : `未检测到 codebase-memory-mcp（${st.hint}）`)
+      stdout: flags.json
+        ? JSON.stringify(st, null, 2)
+        : (st.installed
+          ? `已就绪：CBM=${st.binaryPath} | ONNX模型=${st.modelsReady ? '已安装' : '未安装（零模型模式）'}`
+          : `未检测到 codebase-memory-mcp（${st.hint}）`)
     };
   }
   if (cmd === 'mcp') {
@@ -142,6 +151,15 @@ export function dispatchCockpitCommandAsync(argv, defaultRoot = process.cwd(), e
     const locateOpts = buildLocateOpts(flags, pos, adapter);
     const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
     return cmdLocateAsync(root, locateOpts);
+  }
+  if (pos[0] === 'setup' && flags.check && !flags.help) {
+    const root = resolve(typeof flags.root === 'string' ? flags.root : defaultRoot);
+    return runSetupCbm({
+      projectRoot: root,
+      checkOnly: true,
+      modelsDir: typeof flags['models-dir'] === 'string' ? flags['models-dir'] : null,
+      json: Boolean(flags.json)
+    });
   }
   return dispatchCockpitCommand(argv, defaultRoot, extraOpts);
 }

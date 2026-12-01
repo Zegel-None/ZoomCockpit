@@ -16,12 +16,13 @@ import { rankStructuredPathChannel } from './stacktrace-signals.mjs';
 import { isSecondaryNonCoreFile, tokenizeDualText } from './body-bm25.mjs';
 import { querySqliteFtsChunks } from './sqlite-fts-engine.mjs';
 import { buildTsMonorepoEdges } from './ts-monorepo-resolver.mjs';
+import { extractGitCochangeEdges } from './git-cochange.mjs';
 
 export { estimateTokens, scoreSeeds };
 
 const RANK_GRAPH_CACHE = new Map();
-const RANK_GRAPH_CACHE_MAX = 8;
-const SOURCE_DEPENDENCY_EDGES = new Set(['IMPORTS', 'CALLS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'DECORATES']);
+const RANK_GRAPH_CACHE_MAX = 16;
+const SOURCE_DEPENDENCY_EDGES = new Set(['IMPORTS', 'CALLS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'DECORATES', 'FILE_CHANGES_WITH']);
 const STRONG_STRUCTURAL_EDGES = new Set(['INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'FILE_CHANGES_WITH']);
 const SYMBOL_EDGE_TYPES = new Set(['CALLS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'DECORATES']);
 const STANDARD_PPR_ALPHA = 0.15; // Standard Brin & Page (1998) / Aider RepoMap damping d = 0.85
@@ -233,9 +234,11 @@ function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
     }
   }
 
-  // 2B. Supplement TypeScript/JavaScript monorepo tsconfig aliases, workspace packages, and 1-hop barrel re-exports
+  // 2B. Supplement TypeScript/JavaScript monorepo tsconfig aliases, workspace packages, and 2-hop barrel re-exports
+  let pureBarrelTargets = null;
   if (h.root) {
     const monoEdges = buildTsMonorepoEdges(h.root, files, idx);
+    pureBarrelTargets = monoEdges.pureBarrelTargets || null;
     if (monoEdges.length > 0) {
       const monoInDeg = new Map();
       for (const me of monoEdges) monoInDeg.set(me.v, (monoInDeg.get(me.v) || 0) + 1);
@@ -250,6 +253,26 @@ function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
           });
         } else {
           prev.count += me.count;
+        }
+      }
+    }
+
+    // 2C. Supplement Git evolutionary co-change edges (Locus / AmaLgam / repo2graph) when `.git` history is present
+    const gitEdges = extractGitCochangeEdges(h.root, files, idx);
+    if (gitEdges.length > 0) {
+      const coDeg = new Map();
+      for (const ge of gitEdges) {
+        coDeg.set(ge.u, (coDeg.get(ge.u) || 0) + 1);
+        coDeg.set(ge.v, (coDeg.get(ge.v) || 0) + 1);
+      }
+      for (const ge of gitEdges) {
+        const key = `${ge.u}:${ge.v}:FILE_CHANGES_WITH`;
+        if (!pairMultiplicity.has(key)) {
+          const df = Math.max(1, coDeg.get(ge.v) || 1);
+          pairMultiplicity.set(key, {
+            uFile: ge.u, vFile: ge.v, uNode: ge.u, vNode: ge.v,
+            type: 'FILE_CHANGES_WITH', df, count: ge.coCount, homonymDiv: 1, coWeight: ge.ochiai
+          });
         }
       }
     }
@@ -291,6 +314,7 @@ function buildRankGraphFromHandle(h, { includeTests = false } = {}) {
     idx,
     out: buildNormalizedAdjacency(rawOut),
     viaSources,
+    pureBarrelTargets,
     symGraph: {
       totalFiles,
       symNodes,
@@ -1009,6 +1033,24 @@ export function rankCandidatesRrf(graph, {
     || b.ppr - a.ppr
     || a.file.localeCompare(b.file)
   );
+  // Demote pass-through TS/JS `index.ts` barrels behind their concrete re-exported implementation files when present
+  const pureBarrels = graph?.pureBarrelTargets;
+  if (pureBarrels?.size > 0 && unseenCore.length >= 2) {
+    const coreByFile = new Map(unseenCore.map((item) => [item.file, item]));
+    for (const [barrelFile, targets] of pureBarrels.entries()) {
+      const barrelEntry = coreByFile.get(barrelFile);
+      if (!barrelEntry) continue;
+      let minConcreteScore = Infinity;
+      for (const tFile of targets) {
+        const tEntry = coreByFile.get(tFile);
+        if (tEntry && tEntry.score < minConcreteScore) minConcreteScore = tEntry.score;
+      }
+      if (Number.isFinite(minConcreteScore) && barrelEntry.score >= minConcreteScore) {
+        barrelEntry.score = Math.max(1e-6, minConcreteScore * 0.92);
+      }
+    }
+  }
+
   unseenCore.sort(cmp);
   unseenAux.sort(cmp);
   seenScored.sort(cmp);
