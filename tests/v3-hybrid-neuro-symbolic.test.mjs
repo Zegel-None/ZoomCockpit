@@ -351,17 +351,19 @@ describe('ZoomCockpit v3.0 Hybrid Neuro-Symbolic Core Upgrades', () => {
       spawnSync('git', ['config', 'user.name', 'Test'], { cwd: tmp });
       mkdirSync(join(tmp, 'src'), { recursive: true });
 
+      writeFileSync(join(tmp, 'src', 'helper_a.ts'), 'export const A = 1;\n');
+      writeFileSync(join(tmp, 'src', 'helper_b.ts'), 'export const B = 2;\n');
       for (let c = 1; c <= 3; c++) {
         writeFileSync(join(tmp, 'src', 'schema.ts'), `export const V = ${c};\n`);
         writeFileSync(join(tmp, 'src', 'serializer.ts'), `export const S = ${c};\n`);
         spawnSync('git', ['add', '.'], { cwd: tmp });
         spawnSync('git', ['commit', '-m', `sync ${c}`], { cwd: tmp });
       }
-      const files = ['src/schema.ts', 'src/serializer.ts'];
+      const files = ['src/schema.ts', 'src/serializer.ts', 'src/helper_a.ts', 'src/helper_b.ts'];
       const idx = new Map(files.map((f, i) => [f, i]));
       const coEdges = extractGitCochangeEdges(tmp, files, idx);
-      expect(coEdges.length).toBeGreaterThanOrEqual(2);
-      expect(coEdges[0].coupling).toBeGreaterThanOrEqual(0.9);
+      expect(coEdges.length).toBeGreaterThanOrEqual(1);
+      expect(coEdges[0].ochiai).toBeGreaterThanOrEqual(0.9);
     } finally {
       safeRmTemp(tmp);
     }

@@ -1,27 +1,28 @@
 # ZoomCockpit Codebase Graph Navigation
 
-When exploring unfamiliar repositories, tracing cross-file hidden dependencies, inspecting module structure, or checking downstream blast radius before editing code, prefer the `zoom-cockpit_cockpit` MCP server (`brief`, `locate`, `zoom`, `impact`) over dumping full files or running blind repository-wide `grep` loops.
+When checking blast radius before/after edits, recovering context after compaction, inspecting multi-file structure, or locating unknown cross-file collaborators, prefer the `zoom-cockpit_cockpit` MCP server (`brief`, `locate`, `zoom`, `impact`) over dumping full files or blind repository-wide `grep` loops.
 
 ## Mandatory Multi-Workspace Rule
 
 - The `zoom-cockpit_cockpit` MCP server runs with `--require-root`. **Always pass `root` set to the active workspace's absolute directory path** on every `brief`, `locate`, `zoom`, and `impact` call.
 
-## Progressive Three-Step Zoom Workflow
+## Task-Signal Routing
 
-1. **Zoom-0 / Step 1 (`brief` + `locate`)**:
-   - Call `brief({ root })` for a repository map, or `brief({ root, focus: "<files or task>", budget: 3000 })` after context compaction / when onboarding onto a large repo.
-   - Call `locate({ root, query, compact: true, withSymbols: true, budget: 4000 })` to surface C-native SQLite FTS5 chunk matches, zero-lexical-overlap Symbol-PPR collaborators, multi-language stacktrace targets, and query-aware `[startLine-endLine]` symbol coordinates via unweighted `RRF(k=60)` (auto-falls back to `rg` / Node-walk + FTS5 if CBM is unavailable).
-   - Pass `changed: [...]` or `intent: "test" | "impact" | "trace"` to fuse callers and `<=3`-hop tests directly; pass `anchorMode: "both"` for bidirectional anchor expansion with fallback.
-   - Over MCP, files already opened via `zoom` are deterministically partitioned behind unseen candidates in subsequent `locate` calls (invalidated when edited on disk; pass `includeSeen: true` to opt out). Stop early when `confidence: "low"` is returned.
-2. **Step 2 (`zoom` with `skeleton: true`)**:
-   - Call `zoom({ root, targets: ["path/to/file.ext"], skeleton: true })` to inspect headers, imports, re-exports, and top-level signatures with `[Lstart-Lend]` spans at ~60%–85% lower token cost than reading full files.
-   - Omit `skeleton` to inspect full 2-hop inbound/outbound `CALLS` edges (`≈` denotes heuristic inferred edges; verify before assuming hard coupling).
-3. **Step 3 (`impact` + `zoom` with `source: true`)**:
-   - Before modifying exported signatures, shared modules, or routes, call `impact({ root, targets: ["path/to/file.ext"], compact: true })` to inspect callers, `<=3`-hop transitive tests, and suggested test commands.
-   - Read only the bounded lines you need via `zoom({ root, targets: ["path/to/file.ext:start-end"], source: true, compact: true })` or native `read_file` with those exact line bounds.
-4. **Translate CLI Next-Step Hints to MCP**:
-   - Tool outputs include CLI hints like `zoom-cockpit zoom <file> --skeleton` or `zoom-cockpit impact <file>`. Execute the equivalent `zoom-cockpit_cockpit` MCP tool with `root` instead of shelling out to the CLI.
+1. **Before & After Edits (`impact` — Highest Priority)**:
+   - Before changing exported signatures, shared modules, or routes: call `impact({ root, targets: ["path/to/file.ext"], compact: true })` to inspect callers, `<=3`-hop tests, `[hub:escalate-tests]` warnings, and exact test commands.
+   - After editing code: call `impact({ root, diff: true, compact: true })` to audit uncommitted `git diff` changes for dangling removed symbols or signature-changed callers and get the exact regression command.
+2. **Post-Compaction & Repo Overview (`brief`)**:
+   - After context compaction or on a dirty workspace, call `brief({ root, focus: "auto", budget: 3000 })` to restore uncommitted changed files, PPR neighbors, and unverified impact status in one call.
+   - For a cold repository map, call `brief({ root, budget: 3000 })` or pass `focus: "<files or task>"`.
+3. **Semantic & Cross-File Discovery (`locate`)**:
+   - Call `locate({ root, query, compact: true, withSymbols: true, budget: 4000 })` for zero-model millisecond multi-channel RRF(k=60) discovery with query-ranked `[startLine, endLine]` coordinates (session-seen files are auto-demoted; pass `includeSeen: true` to opt out).
+   - If `no_candidates` or `confidence: "low"` is returned, stop expanding and switch to native `rg` / targeted file read.
+4. **Multi-File Skeleton & Bounded Source (`zoom`)**:
+   - Call `zoom({ root, targets: ["a.ext", "b.ext"], skeleton: true, compact: true, budget: 3000 })` to inspect structure across one or multiple files at ~70%–85% lower token cost.
+   - Read only the exact lines needed via `zoom({ root, targets: ["path/to/file.ext:start-end"], source: true, compact: true })` or native `read_file` with those bounds.
+5. **Translate CLI Hints to MCP**:
+   - Execute the equivalent `zoom-cockpit_cockpit` MCP tool with `root` instead of shelling out to CLI hints printed inside tool outputs.
 
 ## When Plain Search Is Better
 
-- Use exact lexical search (`rg` / `grep`) directly when looking up exact error message literals, log codes, UUIDs, environment variable names, or enumerating 100% of identifier occurrences for a global rename.
+- Use exact lexical search (`rg` / `grep`) directly for exact error literals, log codes, UUIDs, environment variables, or 100% literal enumeration during a global rename.

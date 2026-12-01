@@ -1,13 +1,13 @@
 // 主控三级按需变焦命令调度器（通用图谱/源码下钻 + 可插拔宿主适配层，<= 350 行）
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { cmdImpact, getCbmGraphSummary, queryCbmFileGraph } from '../core/index.mjs';
+import { cmdImpact, detectGitDirtyFiles, getCbmGraphSummary, queryCbmFileGraph } from '../core/index.mjs';
 import { finalizeCliTextView, finalizeZoomCliResult, parseBudgetOption } from './cockpit-budget.mjs';
 import { SOURCE_EVIDENCE_ID } from './cockpit-evidence.mjs';
 import { buildCockpitGraphIndex, extractFullHeaderComment, resolveCockpitAdapter } from './cockpit-index.mjs';
 import { renderFocusBrief } from './cockpit-focus.mjs';
 import { renderBuiltinZoomTopic, renderDecisionsZoom, renderDomainOrContract, renderSingleFileZoom } from './cockpit-render.mjs';
-import { formatPathGovernanceLines, renderBoundedSourceSlice, renderCbmSymbolZoom, renderCompactOutline, renderCompactSource, renderFileSkeletonZoom } from './cockpit-source.mjs';
+import { formatPathGovernanceLines, renderBoundedSourceSlice, renderCbmSymbolZoom, renderCompactMultiOutline, renderCompactOutline, renderCompactSource, renderFileSkeletonZoom } from './cockpit-source.mjs';
 
 const BUILTIN_TOPICS = new Set(['rules', 'tests', 'gaps', 'all']);
 
@@ -44,6 +44,7 @@ export function cmdBrief(projectRoot, opts = {}) {
     }
     return focused;
   }
+  const dirtyFiles = detectGitDirtyFiles(idx.root);
   if (opts.json) {
     const payload = {
       head: idx.gitHead,
@@ -52,13 +53,17 @@ export function cmdBrief(projectRoot, opts = {}) {
       domains: idx.domains.length,
       languages: idx.liveMeta.languages,
       tests: idx.liveMeta.testSummaries.length,
+      ...(dirtyFiles.length > 0 ? { dirtyFiles } : {}),
       cbmGraph: cbm
     };
     return { exitCode: 0, stdout: JSON.stringify(payload, null, 2), summary: payload };
   }
   const layerMap = (idx.graph.nodes || []).length > 0 ? ckcComputeContractLayers(idx.graph.nodes) : new Map();
-  const md = adapter.renderBriefMarkdown(idx, cbm, layerMap);
-  const view = finalizeCliTextView(md.trimEnd(), budgetOpt.value, `${adapter.cliPrefix} brief`);
+  const baseMd = adapter.renderBriefMarkdown(idx, cbm, layerMap).trimEnd();
+  const dirtyBanner = dirtyFiles.length > 0
+    ? `> [Active Working Set] 检测到 ${dirtyFiles.length} 个未提交变更：${dirtyFiles.slice(0, 6).map((f) => `\`${f}\``).join(', ')}${dirtyFiles.length > 6 ? ' ...' : ''} | 续接焦点：\`${adapter.cliPrefix} brief --focus auto\` | 改后审计：\`${adapter.cliPrefix} impact --diff\`\n\n`
+    : '';
+  const view = finalizeCliTextView(`${dirtyBanner}${baseMd}`, budgetOpt.value, `${adapter.cliPrefix} brief`);
   if (!view.ok) return { exitCode: view.exitCode, stderr: view.stderr };
   if (typeof opts.out === 'string' && opts.out.trim()) {
     const absOut = resolve(projectRoot, opts.out.trim());
@@ -211,10 +216,12 @@ export function cmdZoom(projectRoot, opts = {}) {
   if (opts.compact) {
     const budget = budgetOpt.value ?? 4000;
     if (opts.source) return renderCompactSource(projectRoot, targets, budget, opts);
-    if (opts.skeleton && targets.length === 1) {
-      return renderCompactOutline(projectRoot, targets[0], budget, opts.symbol);
+    if (opts.skeleton) {
+      return targets.length === 1
+        ? renderCompactOutline(projectRoot, targets[0], budget, opts.symbol)
+        : renderCompactMultiOutline(projectRoot, targets, budget, opts.symbol);
     }
-    return { exitCode: 3, stderr: '--compact requires --source or --skeleton for one file' };
+    return { exitCode: 3, stderr: '--compact requires --source or --skeleton' };
   }
   if (targets[0] === 'impact') {
     return cmdImpact(projectRoot, { targets: targets.slice(1), json: opts.json, budget: opts.budget, adapterId: adapter.id, cliPrefix: adapter.cliPrefix });

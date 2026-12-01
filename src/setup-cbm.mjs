@@ -1,11 +1,12 @@
 // codebase-memory-mcp (MIT) 图谱引擎 + 100% 本地离线双模型（国内镜像竞速 + 离线目录导入）安装与自检器
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isRunnableCbmBinary, resolveCbmBinary } from './core/cockpit-cbm.mjs';
 import {
   checkLocalModelsStatus,
+  isLocalModelsRuntimeEnabled,
   provisionLocalModels,
   resolveOptimalExecutionDevice,
   verifyLocalModelsSmokeTest
@@ -23,27 +24,51 @@ export function resolveCbmReleaseAsset(platform = process.platform, arch = proce
   return null;
 }
 
+function probeCbmCacheDir() {
+  const raw = String(process.env.COCKPIT_CBM_CACHE_DIR || '').trim();
+  const cbmCacheDir = raw ? resolve(raw) : join(tmpdir(), 'zoom-cockpit-cbm-cache');
+  let cacheDirWritable = false;
+  try {
+    mkdirSync(cbmCacheDir, { recursive: true });
+    accessSync(cbmCacheDir, fsConstants.W_OK);
+    cacheDirWritable = true;
+  } catch {
+    cacheDirWritable = false;
+  }
+  return { cbmCacheDir, cacheDirWritable };
+}
+
 export function checkCbmStatus(projectRoot = process.cwd(), { modelsDir = null } = {}) {
   const bin = resolveCbmBinary(projectRoot);
   const localModels = checkLocalModelsStatus(modelsDir);
   const hardware = resolveOptimalExecutionDevice();
+  const { cbmCacheDir, cacheDirWritable } = probeCbmCacheDir();
+  const localModelsEnabledByDefault = isLocalModelsRuntimeEnabled({});
   if (!bin) {
     return {
       installed: false,
       modelsReady: Boolean(localModels.ready),
+      localModelsEnabledByDefault,
       binaryPath: null,
+      cbmCacheDir,
+      cacheDirWritable,
       localModels,
       hardware,
-      hint: '运行 zoom-cockpit setup 自动安装 MIT 图谱引擎与本地多语言量化 ONNX 模型（自动国内镜像竞速）'
+      hint: '运行 zoom-cockpit setup --skip-models 极速安装 MIT 图谱引擎（默认零模型运行；如需可选 ONNX 模型可省略 --skip-models）'
     };
   }
   return {
     installed: true,
     modelsReady: Boolean(localModels.ready),
+    localModelsEnabledByDefault,
     binaryPath: bin,
+    cbmCacheDir,
+    cacheDirWritable,
     localModels,
     hardware,
-    hint: localModels.ready ? 'codebase-memory-mcp 与本地离线 ONNX 模型均已就绪' : 'codebase-memory-mcp 已就绪（运行 zoom-cockpit setup 下载本地离线 ONNX 模型）'
+    hint: localModels.ready
+      ? 'codebase-memory-mcp 已就绪；本地 ONNX 模型已安装（默认零模型极速运行，传 --rerank 或 COCKPIT_ENABLE_ONNX=1 按需启用）'
+      : 'codebase-memory-mcp 已就绪（默认零模型纯符号图谱极速模式）'
   };
 }
 
@@ -103,13 +128,14 @@ export async function runSetupCbm({
     }
     const enriched = smoke ? { ...status, smokeTest: smoke, modelsReady: Boolean(status.localModels.ready && smoke.ok) } : status;
     const modelsMsg = enriched.modelsReady
-      ? `本地 ONNX 双模型：已就绪并通过离线推理自检 (${status.localModels.modelsDir}, dim=${smoke?.embedDim || 'ok'}, rerank=${smoke?.rerankDtype || 'ok'}/${smoke?.rerankDevice || 'cpu'})`
+      ? `本地 ONNX 双模型：已安装（默认零模型极速运行；传 --rerank 或设 COCKPIT_ENABLE_ONNX=1 启用，dim=${smoke?.embedDim || 'ok'}）`
       : (status.localModels.ready
         ? `本地 ONNX 双模型：文件存在但推理自检异常 (${smoke?.error || 'unknown'})`
-        : '本地 ONNX 双模型：未安装（当前为 0 模型纯符号词法模式；运行 node bin/zoom-cockpit.mjs setup 自动经国内镜像下载，或 --model-dir 离线导入）');
+        : '本地 ONNX 双模型：未安装（默认 0 模型纯符号图谱模式已就绪，核显/CPU 毫秒级响应）');
+    const cacheMsg = `CBM 缓存目录：${status.cbmCacheDir} (${status.cacheDirWritable ? '可写' : '不可写，将自动回退系统临时目录'})`;
     const out = json
       ? JSON.stringify(enriched, null, 2)
-      : `${status.installed ? `CBM 图谱引擎：已就绪 (${status.binaryPath})` : `CBM 图谱引擎：未检测到（${status.hint}）`}\n${modelsMsg}`;
+      : `${status.installed ? `CBM 图谱引擎：已就绪 (${status.binaryPath})` : `CBM 图谱引擎：未检测到（${status.hint}）`}\n${cacheMsg}\n${modelsMsg}`;
     return { exitCode: status.installed ? 0 : 1, stdout: out };
   }
 

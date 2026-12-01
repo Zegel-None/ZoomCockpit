@@ -1,7 +1,7 @@
 // 文件骨架视图、双向 2-Hop 符号调用链与末步按行源码直读切片器（零特定宿主耦合，<= 350 行）
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { buildFileSkeleton, estimateTokens, queryCbmFileGraph, queryCbmSymbolTrace, queryIndexedFileSymbols } from '../core/index.mjs';
+import { buildFileSkeleton, estimateTokens, extractLightweightSymbolSpans, queryCbmFileGraph, queryCbmSymbolTrace, queryIndexedFileSymbols } from '../core/index.mjs';
 import { sha256 } from '../shared/hash.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 import { createSourceEvidenceId, findIdenticalSource, inspectSourceEvidence } from './cockpit-evidence.mjs';
@@ -222,6 +222,48 @@ export function renderCompactOutline(root, target, budget, symbol) {
   ).map(({ name, label, startLine, endLine }) => ({ name, label, startLine, endLine }));
   if (found.length === 0) return compactResponse({ status: 'no_symbols', file: file.rel, fallback: 'workspace_search' }, budget, 1);
   return packCompactResults(found, budget, { status: 'ok', file: file.rel, sha256: sha256(raw), origin: 'index' });
+}
+
+export function renderCompactMultiOutline(root, targets, budget, symbol) {
+  const wanted = symbol?.trim().toLowerCase() || '';
+  const rows = [];
+  let hasErrors = false;
+  for (const target of targets) {
+    const file = resolveCompactFile(root, target);
+    if (!file || file.endLine !== null) {
+      hasErrors = true;
+      rows.push({ target, status: 'file_required' });
+      continue;
+    }
+    let raw;
+    try { raw = readFileSync(file.abs); }
+    catch {
+      hasErrors = true;
+      rows.push({ file: file.rel, status: 'unavailable' });
+      continue;
+    }
+    const lines = raw.toString('utf8').split(/\r?\n/);
+    if (lines.at(-1) === '') lines.pop();
+    const indexed = queryIndexedFileSymbols(root, file.rel);
+    let origin = 'index';
+    let syms = indexed;
+    if (!syms) {
+      origin = 'lightweight';
+      syms = extractLightweightSymbolSpans(lines).map(({ name, label, startLine, endLine }) => ({
+        name, label, startLine, endLine
+      }));
+    }
+    const found = (syms || [])
+      .filter((item) => hasLiveSymbolSpan(item, lines) && (!wanted || item.name.toLowerCase().includes(wanted)))
+      .map(({ name, label, startLine, endLine }) => ({ name, label, startLine, endLine }));
+    rows.push({
+      file: file.rel,
+      sha256: sha256(raw),
+      origin,
+      symbols: found
+    });
+  }
+  return packCompactResults(rows, budget, { status: hasErrors ? 'partial' : 'ok', mode: 'multi_outline' }, hasErrors ? 1 : 0);
 }
 
 function csAppendSymbolDefinitions(out, idx, definitions, tagOwners) {

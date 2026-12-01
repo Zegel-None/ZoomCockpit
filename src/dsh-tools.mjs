@@ -102,9 +102,9 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
 
   const briefTool = defineTool({
     name: 'cockpit_brief',
-    description: 'Generate the Zoom-0 global topology overview of a repository: language distribution, top-level directory module groups, test suite count, and Kneedle load-bearing cross-module hub functions.',
+    description: 'Build Zoom-0 repository overview or focus map (pass focus: "auto" after compaction to restore uncommitted working set).',
     parameters: {
-      focus: { type: 'string', description: 'Optional focus files (comma-separated relative paths) or task description to generate a personalized focus subgraph.' },
+      focus: { type: 'string', description: 'Optional: "auto" (git dirty working-set recovery), comma-separated relative paths, or a task description.' },
       budget: { type: 'number', description: 'Optional positive integer token budget cap.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
@@ -134,7 +134,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
 
   const locateTool = defineTool({
     name: 'cockpit_locate',
-    description: 'Locate relevant source files and cross-file dependencies for a task description. Use direct search for exact literals.',
+    description: 'Rank relevant source files and cross-file dependencies for a task description. Use direct grep/rg for exact literals.',
     parameters: {
       query: { type: 'string', required: true, description: 'Task description, stack trace, feature symptom, or symbol keywords.' },
       budget: { type: 'number', description: 'Optional positive integer token budget (default 4000).' },
@@ -147,8 +147,10 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       withSymbols: { type: 'boolean', description: 'With compact, attach top-3 query-ranked symbols and [startLine, endLine] spans.' },
       excludeSeen: { type: 'array', items: { type: 'string' }, description: 'Optional seen relative file paths to partition behind unseen candidates.' },
       includeTests: { type: 'boolean', description: 'Include test files in candidate pool.' },
-      rerank: { type: 'boolean', description: 'Optional HTTP /v1/rerank cross-encoder second-stage RRF.' },
-      rerankTop: { type: 'number', description: 'Optional candidate pool size for reranker (default 50).' },
+      includeAux: { type: 'boolean', description: 'Rank docs/examples/fixtures equally with core source.' },
+      contextPack: { type: 'boolean', description: 'Append AST-bounded target function source and 1-hop contract pack.' },
+      rerank: { type: 'boolean', description: 'Optional opt-in ONNX or HTTP /v1/rerank cross-encoder stage (default false).' },
+      rerankTop: { type: 'number', description: 'Optional candidate pool size for reranker (default 20).' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
     output: {
@@ -201,6 +203,8 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
         withSymbols: args.withSymbols,
         excludeSeen: args.excludeSeen,
         includeTests: args.includeTests,
+        includeAux: args.includeAux,
+        contextPack: args.contextPack,
         rerank: args.rerank,
         rerankTop
       });
@@ -212,7 +216,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
 
   const zoomTool = defineTool({
     name: 'cockpit_zoom',
-    description: 'Zoom into directory groups (01..N, tests, rules, all), compressed file skeletons (skeleton: true), 2-hop inbound/outbound symbol call chains, or bounded line-numbered source slices (source: true, e.g. "src/foo.ts:20-80").',
+    description: 'Inspect directory groups, compressed file skeletons (1 or many files), 2-hop symbol call chains, or bounded source slices.',
     parameters: {
       targets: {
         type: 'array',
@@ -222,7 +226,7 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
       },
       skeleton: { type: 'boolean', description: 'Return high-compression file skeleton (imports + top-level signatures + line spans).' },
       source: { type: 'boolean', description: 'Return bounded raw source lines (takes precedence over skeleton).' },
-      compact: { type: 'boolean', description: 'Return JSON source ranges, or symbol coordinates for a one-file skeleton.' },
+      compact: { type: 'boolean', description: 'Return JSON source ranges, or compact symbol coordinates for single or multi-file skeletons.' },
       symbol: { type: 'string', description: 'Filter a compact file skeleton, or read a unique exact symbol from a compact source target.' },
       expectedSha256: { type: 'string', description: 'Optional prior SHA-256 fingerprint for one compact source target.' },
       evidence: { type: 'boolean', description: 'Return evidence IDs with compact source ranges.' },
@@ -268,15 +272,16 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
 
   const impactTool = defineTool({
     name: 'cockpit_impact',
-    description: 'Analyze downstream blast radius before or after editing a file, symbol, route, or config: finds direct callers, 1-hop transitive tests, <=3-hop reverse-import tests, and suggested test runner commands.',
+    description: 'Analyze blast radius, callers, post-edit residual/signature warnings, hub risk, and exact test commands (or pass diff: true).',
     parameters: {
       targets: {
         type: 'array',
-        required: true,
         items: { type: 'string' },
-        description: 'Modified relative file paths, exported symbol names, or API routes.'
+        description: 'Relative file paths, exported symbols, or API routes (optional when diff is true).'
       },
-      compact: { type: 'boolean', description: 'Return budgeted paths, evidence, and test commands as JSON.' },
+      diff: { type: 'boolean', description: 'Auto-audit uncommitted git diff changes, dangling removed exports, and signature callers.' },
+      baseRef: { type: 'string', description: 'Optional git base ref for diff mode (defaults to HEAD).' },
+      compact: { type: 'boolean', description: 'Return budgeted paths, evidence, warnings, and test commands as JSON.' },
       budget: { type: 'number', description: 'Optional positive integer token budget cap.' },
       root: { type: 'string', description: 'Optional repository directory (absolute or relative to workspace).' }
     },
@@ -290,6 +295,8 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
           tokens: { type: 'number', required: true },
           affectedProdCount: { type: 'number', required: true },
           affectedTestCount: { type: 'number', required: true },
+          residualWarningCount: { type: 'number', required: true },
+          hubRiskLevel: { type: 'string', required: true },
           suggestedCommands: { type: 'array', required: true, items: { type: 'string' } },
           view: { type: 'string', required: true }
         }
@@ -299,15 +306,25 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
     isConcurrencySafe: () => true,
     presentCall: (args) => ({
       card: 'generic',
-      title: `cockpit_impact: ${(args?.targets || []).join(', ')}`,
+      title: `cockpit_impact: ${args?.diff ? '--diff' : (args?.targets || []).join(', ')}`,
       kind: 'search'
     }),
     async execute(args, exec) {
       const targets = (args.targets || []).filter((t) => typeof t === 'string' && t.trim() !== '');
-      if (targets.length === 0) throw new ToolArgsError(['targets must contain at least one non-empty target']);
+      if (targets.length === 0 && !args.diff) {
+        throw new ToolArgsError(['targets must contain at least one non-empty target unless diff is true']);
+      }
       const budget = checkOptionalPosInt(args.budget, 'budget', ToolArgsError);
       const root = await resolveSessionRepoRoot(ctx, exec, args.root, ToolArgsError);
-      const res = cmdCockpitImpact(root, { targets, budget, compact: args.compact, adapterId: adapter.id, cliPrefix: adapter.cliPrefix });
+      const res = cmdCockpitImpact(root, {
+        targets,
+        diff: Boolean(args.diff),
+        baseRef: typeof args.baseRef === 'string' && args.baseRef.trim() ? args.baseRef.trim() : undefined,
+        budget,
+        compact: args.compact,
+        adapterId: adapter.id,
+        cliPrefix: adapter.cliPrefix
+      });
       const view = res.stdout || res.stderr || 'impact failed';
       const imp = res.impact || {};
       const cmds = [imp.suggestedVitestCommand, imp.suggestedPytestCommand, imp.suggestedGoTestCommand, imp.suggestedCargoTestCommand, ...(imp.suggestedFixtureCommands || [])].filter(Boolean);
@@ -318,7 +335,9 @@ export function createZoomCockpitDshTools(ctx, { defineTool, ToolArgsError }) {
         tokens: estimateTokens(view),
         affectedProdCount: imp.affectedProdFiles?.length || 0,
         affectedTestCount: testTotal,
-        suggestedCommands: args.compact ? [] : cmds,
+        residualWarningCount: imp.residualWarnings?.length || 0,
+        hubRiskLevel: imp.hubRisk?.level || 'normal',
+        suggestedCommands: cmds,
         view
       };
     }

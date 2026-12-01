@@ -811,6 +811,7 @@ export function rankCandidatesRrf(graph, {
   lexicalRanked = null,
   symbolRanked = null,
   semanticRanked = null,
+  commitRanked = null,
   signals = null,
   intent = 'explore',
   alpha = STANDARD_PPR_ALPHA,
@@ -834,15 +835,21 @@ export function rankCandidatesRrf(graph, {
       : []));
   const symList = Array.isArray(symbolRanked) ? symbolRanked : [];
   const semList = Array.isArray(semanticRanked) ? semanticRanked : [];
+  const commitList = Array.isArray(commitRanked) ? commitRanked : [];
 
   const candidatePoolFiles = graph?.files?.length
     ? graph.files
-    : [...new Set([...lexList.map((x) => x.file), ...symList.map((x) => x.file), ...semList.map((x) => x.file)])];
+    : [...new Set([
+        ...lexList.map((x) => x.file),
+        ...symList.map((x) => x.file),
+        ...semList.map((x) => x.file),
+        ...commitList.map((x) => x.file)
+      ])];
   const structList = effectiveSignals
     ? rankStructuredPathChannel(candidatePoolFiles, effectiveSignals, { intent })
     : [];
 
-  if (lexList.length === 0 && symList.length === 0 && semList.length === 0 && structList.length === 0) {
+  if (lexList.length === 0 && symList.length === 0 && semList.length === 0 && commitList.length === 0 && structList.length === 0) {
     return { total: 0, topSlice: [], pprSymbolsByFile: new Map() };
   }
 
@@ -865,6 +872,7 @@ export function rankCandidatesRrf(graph, {
   const lexicalRank = buildChannelRankMap(lexList);
   const symbolRank = buildChannelRankMap(symList);
   const semanticRank = buildChannelRankMap(semList);
+  const commitRank = buildChannelRankMap(commitList);
   const structuredRank = buildChannelRankMap(structList);
 
   const graphRank = new Map();
@@ -944,6 +952,7 @@ export function rankCandidatesRrf(graph, {
     ...lexicalRank.keys(),
     ...symbolRank.keys(),
     ...semanticRank.keys(),
+    ...commitRank.keys(),
     ...graphRank.keys(),
     ...structuredRank.keys(),
     ...companionRank.keys()
@@ -955,11 +964,13 @@ export function rankCandidatesRrf(graph, {
     const rLex = lexicalRank.get(file);
     const rSym = symbolRank.get(file);
     const rSem = semanticRank.get(file);
+    const rCommit = commitRank.get(file);
     const rGraph = graphRank.get(file);
     const rStruct = structuredRank.get(file);
     if (rLex) base += 1 / (rrfK + rLex);
     if (rSym) base += 1 / (rrfK + rSym);
     if (rSem) base += 1 / (rrfK + rSem);
+    if (rCommit) base += 1 / (rrfK + rCommit);
     if (rGraph) base += 1 / (rrfK + rGraph);
     if (rStruct) base += 1 / (rrfK + rStruct);
     baseScoreByFile.set(file, base);
@@ -980,11 +991,12 @@ export function rankCandidatesRrf(graph, {
     const rLex = lexicalRank.get(file) || null;
     const rSym = symbolRank.get(file) || null;
     const rSem = semanticRank.get(file) || null;
+    const rCommit = commitRank.get(file) || null;
     const rGraph = graphRank.get(file) || null;
     const rStruct = structuredRank.get(file) || null;
     const comp = companionRank.get(file) || null;
     const rComp = comp ? comp.rank : null;
-    const isPureGraph = !rLex && !rSym && !rSem && !rStruct && Boolean(rGraph || rComp);
+    const isPureGraph = !rLex && !rSym && !rSem && !rCommit && !rStruct && Boolean(rGraph || rComp);
 
     // Unweighted Cormack RRF(k = 60) with Top-2 anchor monotonicity ceiling on companion bonus
     const baseScore = baseScoreByFile.get(file) || 0;
@@ -1000,7 +1012,7 @@ export function rankCandidatesRrf(graph, {
     if (!(score > 0)) continue;
 
     const isSeen = Boolean(excludeSet && excludeSet.has(file));
-    const bestDirectRank = Math.min(rLex ?? Infinity, rSym ?? Infinity, rStruct ?? Infinity, rSem ?? Infinity);
+    const bestDirectRank = Math.min(rLex ?? Infinity, rSym ?? Infinity, rStruct ?? Infinity, rSem ?? Infinity, rCommit ?? Infinity);
     const entry = {
       file,
       score,
@@ -1012,6 +1024,7 @@ export function rankCandidatesRrf(graph, {
         ftsRank: rLex,
         symbolRank: rSym,
         semanticRank: rSem,
+        commitRank: rCommit,
         graphRank: rGraph,
         structuredRank: rStruct,
         companionRank: rComp,

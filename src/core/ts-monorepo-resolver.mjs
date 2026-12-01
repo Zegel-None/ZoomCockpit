@@ -73,18 +73,19 @@ export function parseJsoncSafe(raw) {
   }
 }
 
-function collectTsconfigAliases(projectRoot) {
-  const aliases = [];
-  const configNames = ['tsconfig.json', 'tsconfig.base.json', 'jsconfig.json', 'src/tsconfig.json'];
-  for (const relCfg of configNames) {
-    const absCfg = join(projectRoot, relCfg);
-    if (!existsSync(absCfg)) continue;
-    const cfg = parseJsoncSafe(readUtf8Head(absCfg, 65536));
-    const co = cfg?.compilerOptions;
-    if (!co) continue;
-    const cfgDir = dirname(relCfg).replace(/\\/g, '/');
-    const baseDir = posix.normalize(posix.join(cfgDir === '.' ? '' : cfgDir, co.baseUrl || '.')).replace(/^\.\//, '');
+function extractAliasesFromTsconfig(projectRoot, relCfg, depth = 0, visited = new Set()) {
+  if (depth > 2 || visited.has(relCfg)) return [];
+  visited.add(relCfg);
+  const absCfg = join(projectRoot, relCfg);
+  if (!existsSync(absCfg)) return [];
+  const cfg = parseJsoncSafe(readUtf8Head(absCfg, 65536));
+  if (!cfg || typeof cfg !== 'object') return [];
 
+  const aliases = [];
+  const cfgDir = dirname(relCfg).replace(/\\/g, '/');
+  const co = cfg.compilerOptions;
+  if (co && typeof co === 'object') {
+    const baseDir = posix.normalize(posix.join(cfgDir === '.' ? '' : cfgDir, co.baseUrl || '.')).replace(/^\.\//, '');
     if (co.paths && typeof co.paths === 'object') {
       for (const [pattern, targets] of Object.entries(co.paths)) {
         if (!Array.isArray(targets) || targets.length === 0) continue;
@@ -106,12 +107,101 @@ function collectTsconfigAliases(projectRoot) {
       aliases.push({ prefix: '', hasWildcard: true, targets: [baseDir === '.' ? '' : baseDir], isBaseUrlFallback: true });
     }
   }
+  if (typeof cfg.extends === 'string' && cfg.extends.startsWith('.')) {
+    let parentRel = posix.normalize(posix.join(cfgDir === '.' ? '' : cfgDir, cfg.extends)).replace(/^\.\//, '');
+    if (!parentRel.endsWith('.json') && existsSync(join(projectRoot, `${parentRel}.json`))) parentRel = `${parentRel}.json`;
+    aliases.push(...extractAliasesFromTsconfig(projectRoot, parentRel, depth + 1, visited));
+  }
   return aliases;
+}
+
+function collectTsconfigAliases(projectRoot) {
+  const aliases = [];
+  const visited = new Set();
+  const configNames = ['tsconfig.json', 'tsconfig.base.json', 'jsconfig.json', 'src/tsconfig.json'];
+  for (const relCfg of configNames) {
+    aliases.push(...extractAliasesFromTsconfig(projectRoot, relCfg, 0, visited));
+  }
+  return aliases;
+}
+
+function resolveExportTargetString(val) {
+  if (typeof val === 'string') return val;
+  if (!val || typeof val !== 'object') return null;
+  for (const key of ['source', 'types', 'import', 'default', 'require', 'browser', 'node']) {
+    const found = resolveExportTargetString(val[key]);
+    if (found) return found;
+  }
+  return null;
+}
+
+function collectWorkspaceContainerDirs(projectRoot) {
+  const dirs = new Set(['packages', 'apps', 'libs', 'modules', 'extensions']);
+  const exactPkgDirs = new Set();
+  const addPattern = (pat) => {
+    const clean = String(pat || '').trim().replace(/^['"]|['"]$/g, '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    if (!clean || clean.startsWith('!')) return;
+    if (clean.endsWith('/*')) {
+      dirs.add(clean.slice(0, -2));
+    } else if (!clean.includes('*')) {
+      exactPkgDirs.add(clean);
+    }
+  };
+  const rootPkgAbs = join(projectRoot, 'package.json');
+  if (existsSync(rootPkgAbs)) {
+    const rootPkg = parseJsoncSafe(readUtf8Head(rootPkgAbs, 32768));
+    const ws = Array.isArray(rootPkg?.workspaces) ? rootPkg.workspaces : rootPkg?.workspaces?.packages;
+    if (Array.isArray(ws)) {
+      for (const pat of ws) addPattern(pat);
+    }
+  }
+  const pnpmWsAbs = join(projectRoot, 'pnpm-workspace.yaml');
+  if (existsSync(pnpmWsAbs)) {
+    const raw = readUtf8Head(pnpmWsAbs, 8192);
+    for (const m of raw.matchAll(/^\s*-\s*['"]?([^'"#\r\n]+)['"]?/gm)) addPattern(m[1]);
+  }
+  return { containerDirs: [...dirs], exactPkgDirs: [...exactPkgDirs] };
+}
+
+function registerWorkspacePkg(projectRoot, pkgRelDir, pkgMap) {
+  const pkgJsonAbs = join(projectRoot, pkgRelDir, 'package.json');
+  if (!existsSync(pkgJsonAbs)) return;
+  const pkg = parseJsoncSafe(readUtf8Head(pkgJsonAbs, 16384));
+  if (!pkg?.name || typeof pkg.name !== 'string') return;
+  const exportSubpaths = new Map();
+  let rootExportHint = null;
+  if (typeof pkg.exports === 'string') {
+    rootExportHint = pkg.exports;
+  } else if (pkg.exports && typeof pkg.exports === 'object') {
+    for (const [subKey, val] of Object.entries(pkg.exports)) {
+      const target = resolveExportTargetString(val);
+      if (!target) continue;
+      if (subKey === '.') rootExportHint = target;
+      else if (subKey.startsWith('./')) {
+        exportSubpaths.set(subKey.slice(2), posix.normalize(`${pkgRelDir}/${target.replace(/^\.\//, '')}`));
+      }
+    }
+  }
+  const entryHints = [
+    typeof pkg.source === 'string' ? pkg.source : null,
+    rootExportHint,
+    typeof pkg.module === 'string' ? pkg.module : null,
+    typeof pkg.main === 'string' ? pkg.main : null,
+    'src/index.ts',
+    'src/index.tsx',
+    'src/index.js',
+    'index.ts',
+    'index.js'
+  ].filter(Boolean).map((h) => posix.normalize(`${pkgRelDir}/${h.replace(/^\.\//, '')}`));
+  pkgMap.set(pkg.name, { pkgRelDir, entryHints, exportSubpaths });
 }
 
 function collectWorkspacePackages(projectRoot) {
   const pkgMap = new Map();
-  const containerDirs = ['packages', 'apps', 'libs', 'modules', 'extensions'];
+  const { containerDirs, exactPkgDirs } = collectWorkspaceContainerDirs(projectRoot);
+  for (const exactDir of exactPkgDirs) {
+    registerWorkspacePkg(projectRoot, exactDir, pkgMap);
+  }
   for (const container of containerDirs) {
     const absContainer = join(projectRoot, container);
     if (!existsSync(absContainer)) continue;
@@ -123,22 +213,7 @@ function collectWorkspacePackages(projectRoot) {
     }
     for (const ent of entries) {
       if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
-      const pkgJsonAbs = join(absContainer, ent.name, 'package.json');
-      if (!existsSync(pkgJsonAbs)) continue;
-      const pkg = parseJsoncSafe(readUtf8Head(pkgJsonAbs, 16384));
-      if (!pkg?.name || typeof pkg.name !== 'string') continue;
-      const pkgRelDir = `${container}/${ent.name}`;
-      const entryHints = [
-        typeof pkg.source === 'string' ? pkg.source : null,
-        typeof pkg.module === 'string' ? pkg.module : null,
-        typeof pkg.main === 'string' ? pkg.main : null,
-        'src/index.ts',
-        'src/index.tsx',
-        'src/index.js',
-        'index.ts',
-        'index.js'
-      ].filter(Boolean).map((h) => posix.normalize(`${pkgRelDir}/${h.replace(/^\.\//, '')}`));
-      pkgMap.set(pkg.name, { pkgRelDir, entryHints });
+      registerWorkspacePkg(projectRoot, `${container}/${ent.name}`, pkgMap);
     }
   }
   return pkgMap;
@@ -175,6 +250,22 @@ function resolveSpecToFileIdx(fromFile, spec, ctx) {
       }
     } else if (spec.startsWith(`${pkgName}/`)) {
       const sub = spec.slice(pkgName.length + 1);
+      if (info.exportSubpaths?.has(sub)) {
+        const expIdx = resolveCandidateFileIdx(info.exportSubpaths.get(sub), fileIdxMap, noExtMap);
+        if (expIdx >= 0) return expIdx;
+      }
+      for (const [patKey, mappedTarget] of info.exportSubpaths?.entries() || []) {
+        if (!patKey.includes('*')) continue;
+        const star = patKey.indexOf('*');
+        const pre = patKey.slice(0, star);
+        const suf = patKey.slice(star + 1);
+        if (sub.startsWith(pre) && sub.endsWith(suf)) {
+          const mid = sub.slice(pre.length, sub.length - suf.length);
+          const candidate = mappedTarget.replace('*', mid);
+          const expIdx = resolveCandidateFileIdx(candidate, fileIdxMap, noExtMap);
+          if (expIdx >= 0) return expIdx;
+        }
+      }
       for (const prefix of [`${info.pkgRelDir}/src/${sub}`, `${info.pkgRelDir}/${sub}`]) {
         const idx = resolveCandidateFileIdx(prefix, fileIdxMap, noExtMap);
         if (idx >= 0) return idx;

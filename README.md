@@ -1,32 +1,30 @@
 # ZoomCockpit · 面向 AI 编程代理的 100% 本地离线混合神经符号变焦驾驶舱
 
-**简体中文** | [English](./README.en.md) | [本地评测与交接手册](./evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md) | [远端/本地 Agent 接手清单](./REMOTE-DEV.md) | [基准原始材料](./evidence/)
+**简体中文** | [English](./README.en.md) | [**DSH + DeepSeek 带 Agent 实测手册**](./docs/AGENT-EVAL-DSH.md) | [**Agent 评测执行提示词**](./docs/AGENT-EVAL-PROMPT.md) | [产品与架构设计](./docs/PRODUCT-DESIGN.md) | [本地评测与交接手册](./evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md) | [基准原始材料](./evidence/)
 
-**ZoomCockpit v3.0** 是一个 **100% 本地离线运行、零外部云端 API、原生支持中英混合搜英文代码符号** 的代码库按需变焦导航引擎。专为无独显迷你主机与日常开发机设计，支持 **Google Antigravity**、**OpenAI Codex（桌面端 / CLI）**、**DeepSeek Harness (DSH)** 原生插件，以及 **常驻热内存 stdio MCP**（Claude Code / Cursor / Windsurf）和 **独立 CLI** 五种接入形态。
+**ZoomCockpit** 是一个 **100% 本地离线运行、零外部云端 API、默认零重模型毫秒级响应** 的跨宿主代码图谱与影响面驾驶舱。专为无独显核显机与日常开发机设计，支持 **DeepSeek Harness (DSH)** 原生插件、**Claude Code**、**OpenAI Codex CLI**、**Google Antigravity** 及 **常驻热内存 stdio MCP** / **独立 CLI** 接入。
 
 ---
 
-## 为什么需要 ZoomCockpit v3.0？
+## 核心定位与本次最终优化要点
 
-当项目演进数周、上下文经历多轮压缩，或 Agent 刚接手数千文件的陌生多语言仓库时，传统检索方式存在三大结构性瓶颈：
-1. **整篇读文件烧爆 Token**：为了理清调用链把十几个大文件塞进上下文，真正修改时注意力已被严重稀释；
-2. **纯词法 `grep` 跨不过词汇与跨语言鸿沟**：用中文/中英混合描述搜英文驼峰符号（如“删除缓存”搜 `evictEntry`、“流量复制”搜 `shadowTraffic`），或排查无字面重合的上下游协作者与回归单测时，纯关键词检索直接失明；
-3. **重型云端向量库配置繁琐且有隐私顾虑**：外部 API 存在延迟、计费与源码外发风险。
-
-**ZoomCockpit v3.0 采用「符号图谱 + 结构化词法 + 本地轻量量化 ONNX 双模型」的混合神经符号双档架构**：
-- **完整神经符号档（默认推荐）**：结合 `codebase-memory-mcp` 多语言 Tree-sitter AST 图谱、SQLite FTS5 BLUiR 四域 BM25+/RM3、离线中英软件工程词桥、Git 演化共变边（`FILE_CHANGES_WITH`）、**Stage 2B 本地多语言静态向量召回**（`potion-multilingual-128m-onnx`，SQLite Int8 增量缓存）与 **Stage 4 本地跨编码器精排**（`jina-reranker-v2-base-multilingual` 量化 ONNX）。在常驻 MCP 服务下模型热驻留内存、零冷启开销，断网 100% 可用。
-- **零模型极速档（自动降级 / `--zero-model`）**：若未下载模型或显式传 `--zero-model`，自动以纯词法 + AST 符号级 PPR + 离线中英词桥运行，单次检索仅需数十毫秒。
+围绕四大核心追求（**① 改前防炸/改后审计/精准跑测 > ② 压缩续接/事前省 Token > ③ 核显机极速稳定零折腾 > ④ 多语言 Monorepo & 多文件协同定位**）与四家主流 Harness 源码级协议对齐：
+- **默认零模型极速档（核显机友好）**：默认彻底关闭重型本地 ONNX 模型（消除 3.4×–18.8× CPU/核显延迟暴涨），仅在显式传 `--rerank` 或设 `COCKPIT_ENABLE_ONNX=1` 时按需启用；修复相对 `COCKPIT_CBM_CACHE_DIR` 静默降级并新增沙箱可写缓存回退链与显式 `degraded` / `degradedReason` 诊断。
+- **改前防炸 + `impact --diff` 改后残留审计**：基于扩展多边图谱（`CALLS`/`IMPORTS`/`INHERITS`/`IMPLEMENTS`/`OVERRIDES`/`USAGE`/`TESTS`/`FILE_CHANGES_WITH`）与 `git diff` 自动检出悬空已删导出（`dangling_removed_symbol`）与签名变更残留调用方（`signature_changed_callers`），附 `[hub:escalate-tests]` 高扇入升级预警与头尾锚定输出。
+- **压缩续接 `brief --focus auto` & 多文件骨架 `zoom --skeleton --compact`**：锚定磁盘客观 `git status`/`git diff` 一步重建未提交工作集、PPR 邻域与未验证影响面；支持单/多文件紧凑 AST 骨架一次性省 Token 阅读。
+- **TS/JS Monorepo 深度解析 + Git Commit 历史通道**：支持 `tsconfig.json` `extends` 继承、`package.json` `workspaces` / `pnpm-workspace.yaml`、`exports` 子路径与通配符映射，以及零模型 Git 提交说明词法通道。
+- **四家 Harness 协议级合规**：MCP `inputSchema` 严格遵守 DSH 8 关键字子集、补齐四件套 `annotations` 与 `initialize.instructions`、英文首行 ≤160 字符描述、零 `outputSchema`/`structuredContent` 兼容陷阱。
 
 ---
 
 ## 核心四把工具：精度优先、按需变焦
 
-| 工具 / 命令 | 适用场景 | v3.0 核心能力 | 典型开销 |
+| 工具 / 命令 | 适用场景 | 核心能力 | 典型开销 |
 |---|---|---|---|
-| **`brief`** | 初入陌生仓库，或**上下文压缩后快速恢复任务焦点** | • 扫描多语言分布、模块边界与 Kneedle 承重枢纽<br>• **`brief --focus <文件或任务>`**：预算感知动态焦点地图 | `~400–1,200 tok` |
-| **`locate`** | 按自然语言（含中英混合）、报错栈、改动文件定位目标源码与配置文件 | • **BLIZZARD 噪音净化 + BLUiR 四域 BM25+/RM3 + 真实语料 IDF 保守选词**<br>• **离线中英工程词桥 + Stage 2B 多语言静态向量 + Stage 4 跨编码器精排**<br>• **异构符号级 PPR + TS Monorepo 两跳 Barrel 穿透 + Git 演化共变耦合边**<br>• **意图门控工程配置/清单索引**（按需召回 `pyproject.toml`/`Cargo.toml`/`pom.xml` 等，日常代码查询零噪音）<br>• **`--context-pack`**：精度优先 AST 上下文包（100% 保留命中函数体 + 导入 + 类字段 + 1 跳契约签名，折叠无关兄弟方法） | `~500–1,200 tok` |
-| **`zoom`** | 先看高压缩骨架，锁定后再按精确行段或符号直读 | • `zoom <file> --skeleton`：保留文件头、导入、重导出与顶层签名行号（跨 6 语言平均省 **85.3%** Token）<br>• `zoom <file:L1-L2> --source`：按行或 `--symbol` 精确直读源码，支持 `--expect-sha256` 校验 | 省 **`60%–85%`** Token |
-| **`impact`** | 改代码前评估跨文件波及范围与必跑回归单测 | • 跨文件导出符号调用链、路由与 **≤3 跳反向导入测试闭包**，直接生成可执行测试命令 | 预算可控 |
+| **`impact`** | **改前防炸、改后审计与精准跑测（最高优先级）** | • `impact <文件\|符号>`：跨文件符号调用/继承/路由/Git 共变与 **≤3 跳测试闭包**、高扇入 `[hub:escalate-tests]` 预警<br>• **`impact --diff`**：自动审计 `git diff` 中悬空已删导出与签名变更残留调用点，直出 `vitest`/`pytest`/`go test`/`cargo test` 命令 | 预算可控，头尾锚定 |
+| **`brief`** | **上下文压缩后快速续接**或初入陌生仓库 | • **`brief --focus auto`**：自动锚定磁盘 `git diff` 未提交工作集，重建 PPR 邻域与未验证影响面<br>• `brief [--focus <文件\|任务>]`：多语言分布、模块边界与 Kneedle 承重枢纽 | `~400–1,200 tok` |
+| **`zoom`** | 先看多文件高压缩骨架，锁定后再按精确行段直读 | • **`zoom <f1> <f2> --skeleton --compact`**：单/多文件紧凑 AST 骨架（保留头/导入/导出/签名行号，省 **70%–85%** Token）<br>• `zoom <file:L1-L2> --source --compact`：按行或 `--symbol` 精确直读源码，支持 `--expect-sha256` 与 `evidenceId` | 省 **`60%–85%`** Token |
+| **`locate`** | 按任务描述、报错栈、改动文件定位跨文件协作者 | • SQLite FTS5 + AST Symbol IDF + 堆栈信号 + **Git Commit 历史通道** + **TS Monorepo workspaces/exports 解析** + 符号级 PPR 无参 `RRF(k=60)`<br>• 零模型默认毫秒级响应；无命中或 `degraded` 诚实暴露诊断 | `~500–1,200 tok` |
 
 ---
 
@@ -45,31 +43,22 @@ cd ZoomCockpit
 npm install
 ```
 
-### 第二步：一键安装 CBM 图谱引擎 + 本地多语言双 ONNX 模型
-`setup` 会自动下载 `codebase-memory-mcp` 二进制，并**自动并发竞速 `hf-mirror.com`（国内镜像）与 `huggingface.co`** 下载量化双模型至 `~/.cache/zoom-cockpit/models`（支持断点续传，安装末尾自动执行真实 ONNX 推理冒烟自检）：
+### 第二步：一键安装纯 C 图谱引擎（默认零模型极速模式）
+默认运行完全不需要下载 ONNX 权重，几十秒即可装好 `codebase-memory-mcp` 单静态二进制：
 
 ```bash
-# 标准一键安装（自动选最快镜像源下载 CBM + 双 ONNX 模型 + 推理自检）
-node bin/zoom-cockpit.mjs setup
-
-# 【国内网络可显式指定镜像源】
-node bin/zoom-cockpit.mjs setup --mirror https://hf-mirror.com
-
-# 【纯内网离线导入】从预先拷入的本地目录导入双模型（目录内含 potion-multilingual-128m-onnx 与 jina-reranker-v2-base-multilingual）
-node bin/zoom-cockpit.mjs setup --model-dir /path/to/offline-models
-
-# 【仅安装零模型极速档】（跳过约 400MB~600MB ONNX 权重下载）
+# 推荐：零模型极速安装（仅安装 CBM 图谱引擎，核显机毫秒级响应）
 node bin/zoom-cockpit.mjs setup --skip-models
+
+# 可选：如需按需启用 ONNX 跨编码器精排（仅在显式传 --rerank 或 COCKPIT_ENABLE_ONNX=1 时激活）
+node bin/zoom-cockpit.mjs setup --mirror https://hf-mirror.com
 ```
 
-### 第三步：核验双模型真正就绪（跑评测或接入 MCP 前必查！）
+### 第三步：核验环境与缓存目录就绪
 ```bash
 node bin/zoom-cockpit.mjs setup --check --json
 ```
-确认输出 JSON 中同时满足以下三项，即代表 **完整神经符号双模型档** 100% 就绪：
-- `"installed": true`（CBM AST 图谱引擎已就位）
-- `"modelsReady": true`（双 ONNX 模型权重与分词器齐全）
-- `"smokeTest": { "ok": true, ... }`（本地 ONNX 静态向量与跨编码器重排均已通过真实张量前向推理自检）
+确认输出 JSON 满足 `"installed": true`、`"cacheDirWritable": true`、`"localModelsEnabledByDefault": false` 即可开始使用或运行带 Agent 的 A/B 实测。
 
 ---
 
@@ -140,10 +129,11 @@ node bin/zoom-cockpit.mjs zoom src/auth/retry.ts:40-88 --source --compact --root
 
 ---
 
-## 本地开发、测试与跑榜指南
+## 本地开发、测试与带 Agent 实测指南
 
+- **DeepSeek Harness (`dsh`) + DeepSeek 带 Agent 配对 A/B 实测与 Go/No-Go 淘汰手册**：请直接阅读 [`docs/AGENT-EVAL-DSH.md`](./docs/AGENT-EVAL-DSH.md)
 - **给另一台机器或本地接手 Agent 的环境与排坑清单**：请直接阅读 [`REMOTE-DEV.md`](./REMOTE-DEV.md)
-- **7 大公开基准完整双模型档（`--mode full --require-models`）与消融档一键复测命令**：请直接阅读 [`evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md`](./evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md)
+- **历史公开基准复测脚本说明**：请参考 [`evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md`](./evidence/HANDOFF-v3.0-LOCAL-TEST-BENCH.md)
 
 ```bash
 npm run lint   # 语法、离线依赖白名单、版本号同步与宿主解耦契约检查

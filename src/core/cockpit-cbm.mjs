@@ -18,6 +18,20 @@ const CBM_WAIT_SLICE = new Int32Array(new SharedArrayBuffer(4));
 const CBM_MEM_CACHE = new Map();
 const CBM_BIN_LIVENESS_CACHE = new Map();
 let cachedSqliteCtor = undefined;
+let lastCbmDiagnostic = null;
+
+export function getLastCbmDiagnostic() {
+  return lastCbmDiagnostic ? { ...lastCbmDiagnostic } : null;
+}
+
+export function clearLastCbmDiagnostic() {
+  lastCbmDiagnostic = null;
+}
+
+function recordCbmDiag(diag) {
+  lastCbmDiagnostic = { ...diag, timestampMs: Date.now() };
+  return null;
+}
 
 function loadDatabaseSyncCtor() {
   if (cachedSqliteCtor !== undefined) return cachedSqliteCtor;
@@ -97,10 +111,15 @@ function locateProjectSqliteFile(slotDir, stdoutText) {
   if (firstBrace >= 0) {
     try {
       const parsed = JSON.parse(stdoutText.slice(firstBrace).split(/\r?\n/)[0]);
+      const explicitDb = parsed?.db_path || parsed?.database_path;
+      if (explicitDb && existsSync(explicitDb)) {
+        return { project: parsed.project || explicitDb.split(/[\\/]/).pop().replace(/\.db$/i, ''), dbPath: resolve(explicitDb) };
+      }
       const byName = parsed?.project ? join(slotDir, `${parsed.project}.db`) : '';
       if (byName && existsSync(byName)) return { project: parsed.project, dbPath: byName };
     } catch { /* fall through */ }
   }
+  if (!existsSync(slotDir)) return null;
   const dbName = readdirSync(slotDir).find((f) => f.endsWith('.db') && f !== '_config.db' && f !== 'activity.db');
   return dbName ? { project: dbName.slice(0, -3), dbPath: join(slotDir, dbName) } : null;
 }
@@ -133,9 +152,10 @@ export function resolveCbmIndexTimeoutMs() {
 
 function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   cbmCloseStaleHandlesForRoot(root);
-  mkdirSync(slotDir, { recursive: true });
+  const absSlotDir = resolve(slotDir);
+  mkdirSync(absSlotDir, { recursive: true });
   const cliArgs = ['cli', '--quiet', 'index_repository', JSON.stringify({ repo_path: root })];
-  const opts = { cwd: slotDir, env: { ...process.env, CBM_CACHE_DIR: slotDir }, encoding: 'utf8', windowsHide: true };
+  const opts = { cwd: absSlotDir, env: { ...process.env, CBM_CACHE_DIR: absSlotDir }, encoding: 'utf8', windowsHide: true };
   const maxIndexMs = resolveCbmIndexTimeoutMs();
   const index = () => {
     const remaining = deadline - performance.now();
@@ -152,13 +172,31 @@ function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
     r = index();
   }
   if (!r || r.error || r.status !== 0) {
-    if (r?.error?.code === 'ETIMEDOUT' && process.env.COCKPIT_SILENT_CBM_WARN !== '1') {
+    const isTimeout = r?.error?.code === 'ETIMEDOUT';
+    const errDetail = String(r?.error?.message || r?.stderr || r?.stdout || '').trim().slice(0, 240);
+    recordCbmDiag({
+      ok: false,
+      reason: isTimeout ? 'cbm_timeout' : `cbm_index_failed:${r?.status ?? r?.error?.code ?? 'unknown'}`,
+      cacheDir: absSlotDir,
+      stderr: errDetail,
+      status: r?.status ?? null
+    });
+    if (isTimeout && process.env.COCKPIT_SILENT_CBM_WARN !== '1') {
       process.stderr.write(`[zoom-cockpit] warn: CBM indexing timed out for ${root}; set COCKPIT_CBM_TIMEOUT_MS to increase.\n`);
     }
     return null;
   }
-  const found = locateProjectSqliteFile(slotDir, r.stdout || '');
-  if (!found) return null;
+  const found = locateProjectSqliteFile(absSlotDir, r.stdout || '');
+  if (!found) {
+    recordCbmDiag({
+      ok: false,
+      reason: 'cbm_sqlite_not_found',
+      cacheDir: absSlotDir,
+      stderr: String(r.stdout || r.stderr || '').trim().slice(0, 240),
+      status: r.status
+    });
+    return null;
+  }
   const payload = { fp, project: found.project, dbPath: found.dbPath };
   const tmpFile = `${readyFile}.${process.pid}.tmp`;
   writeFileSync(tmpFile, JSON.stringify(payload), 'utf8');
@@ -166,18 +204,22 @@ function runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline) {
   return payload;
 }
 
-export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
-  const deadline = performance.now() + timeoutMs;
-  const DatabaseSync = loadDatabaseSyncCtor();
-  const bin = resolveCbmBinary(projectRoot);
-  if (!DatabaseSync || !bin || !existsSync(projectRoot)) return null;
-  const root = realpathSync(resolve(projectRoot));
-  const fp = computeQuickRepoFingerprint(root);
-  const memKey = `${root}|${fp}`;
-  if (CBM_MEM_CACHE.has(memKey)) return CBM_MEM_CACHE.get(memKey);
+export function resolveCbmCacheBaseDirs() {
+  const rawEnv = String(process.env.COCKPIT_CBM_CACHE_DIR || process.env.DONEGATE_CBM_CACHE_DIR || '').trim();
+  const defaultDir = resolve(join(tmpdir(), `zoom-cockpit-cbm-${CK_CACHE_SCHEMA}`));
+  if (!rawEnv) return [{ dir: defaultDir, isExplicit: false }];
+  const explicitDir = resolve(rawEnv);
+  if (explicitDir === defaultDir) return [{ dir: explicitDir, isExplicit: true }];
+  return [{ dir: explicitDir, isExplicit: true }, { dir: defaultDir, isExplicit: false }];
+}
 
-  const baseDir = process.env.COCKPIT_CBM_CACHE_DIR || process.env.DONEGATE_CBM_CACHE_DIR || join(tmpdir(), `zoom-cockpit-cbm-${CK_CACHE_SCHEMA}`);
-  mkdirSync(baseDir, { recursive: true });
+function tryOpenCbmInBaseDir(bin, root, fp, baseDir, deadline, DatabaseSync) {
+  try {
+    mkdirSync(baseDir, { recursive: true });
+  } catch (err) {
+    recordCbmDiag({ ok: false, reason: 'cbm_cache_dir_unwritable', cacheDir: baseDir, stderr: err?.message || String(err) });
+    return { status: 'cache_error' };
+  }
   const slotKey = sha256(root).slice(0, 16);
   const slotName = `repo-${slotKey}`;
   touchAndPruneCacheDir(baseDir, { activeName: slotName });
@@ -187,9 +229,15 @@ export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
 
   let ready = readValidSlotReady(readyFile, fp);
   while (!ready) {
-    if (performance.now() >= deadline) return null;
+    if (performance.now() >= deadline) {
+      recordCbmDiag({ ok: false, reason: 'cbm_lock_timeout', cacheDir: baseDir });
+      return { status: 'timeout' };
+    }
     const st = tryAcquireExclusiveLock(lockPath);
-    if (st === 'UNAVAILABLE') return null;
+    if (st === 'UNAVAILABLE') {
+      recordCbmDiag({ ok: false, reason: 'cbm_lock_unavailable', cacheDir: baseDir });
+      return { status: 'cache_error' };
+    }
     if (st === 'ACQUIRED') {
       try {
         ready = readValidSlotReady(readyFile, fp) || runCbmIndexSync(bin, root, slotDir, readyFile, fp, deadline);
@@ -201,15 +249,52 @@ export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
     Atomics.wait(CBM_WAIT_SLICE, 0, 0, Math.max(0, Math.min(25, deadline - performance.now())));
     ready = readValidSlotReady(readyFile, fp);
   }
-  if (!ready) return null;
+  if (!ready) return { status: 'index_failed' };
   try {
     const db = new DatabaseSync(ready.dbPath, { open: true, readOnly: true });
-    const handle = { db, project: ready.project, dbPath: ready.dbPath, root, fp };
-    CBM_MEM_CACHE.set(memKey, handle);
-    return handle;
-  } catch {
-    return null;
+    return { status: 'ok', handle: { db, project: ready.project, dbPath: ready.dbPath, root, fp, cacheDir: baseDir } };
+  } catch (err) {
+    recordCbmDiag({ ok: false, reason: 'cbm_db_open_failed', cacheDir: baseDir, stderr: err?.message || String(err) });
+    return { status: 'db_error' };
   }
+}
+
+export function openCbmGraphHandle(projectRoot, { timeoutMs = Infinity } = {}) {
+  const deadline = performance.now() + timeoutMs;
+  const DatabaseSync = loadDatabaseSyncCtor();
+  if (!DatabaseSync) return recordCbmDiag({ ok: false, reason: 'sqlite_unavailable' });
+  const envBin = process.env.COCKPIT_CBM_BIN || process.env.DONEGATE_CBM_BIN;
+  if (envBin === 'disabled') return recordCbmDiag({ ok: false, reason: 'cbm_disabled' });
+  const bin = resolveCbmBinary(projectRoot);
+  if (!bin) return recordCbmDiag({ ok: false, reason: 'cbm_binary_missing' });
+  if (!existsSync(projectRoot)) return recordCbmDiag({ ok: false, reason: 'project_root_missing' });
+  const root = realpathSync(resolve(projectRoot));
+  const fp = computeQuickRepoFingerprint(root);
+  const memKey = `${root}|${fp}`;
+  if (CBM_MEM_CACHE.has(memKey)) {
+    const cached = CBM_MEM_CACHE.get(memKey);
+    lastCbmDiagnostic = { ok: true, reason: 'ok', cacheDir: cached.cacheDir || null, fallbackUsed: Boolean(cached.fallbackUsed) };
+    return cached;
+  }
+
+  const candidates = resolveCbmCacheBaseDirs();
+  for (let i = 0; i < candidates.length; i++) {
+    const { dir, isExplicit } = candidates[i];
+    const attempt = tryOpenCbmInBaseDir(bin, root, fp, dir, deadline, DatabaseSync);
+    if (attempt.status === 'ok') {
+      const handle = { ...attempt.handle, fallbackUsed: i > 0 };
+      CBM_MEM_CACHE.set(memKey, handle);
+      lastCbmDiagnostic = { ok: true, reason: 'ok', cacheDir: dir, fallbackUsed: i > 0 };
+      return handle;
+    }
+    if (attempt.status === 'timeout') return null;
+    if (isExplicit && i + 1 < candidates.length && process.env.COCKPIT_SILENT_CBM_WARN !== '1') {
+      process.stderr.write(
+        `[zoom-cockpit] warn: COCKPIT_CBM_CACHE_DIR (${dir}) failed (${lastCbmDiagnostic?.reason || attempt.status}); falling back to ${candidates[i + 1].dir}.\n`
+      );
+    }
+  }
+  return null;
 }
 
 function parseJsonProps(raw) {
@@ -405,7 +490,10 @@ export function queryCbmImpactGraph(projectRoot, selfFilesSet, rawTargets = [], 
   if (!h) return [];
   const hits = [];
   const fileEdgeStmt = h.db.prepare(
-    "SELECT DISTINCT s.file_path AS file, e.type AS edgeType, t.name AS sym, e.properties AS props FROM edges e JOIN nodes s ON e.source_id = s.id JOIN nodes t ON e.target_id = t.id WHERE t.file_path = ? AND e.type IN ('CALLS', 'IMPORTS', 'REFERENCES_FILE') AND s.file_path != '' AND s.file_path NOT LIKE '%.md'"
+    "SELECT DISTINCT s.file_path AS file, e.type AS edgeType, t.name AS sym, e.properties AS props FROM edges e JOIN nodes s ON e.source_id = s.id JOIN nodes t ON e.target_id = t.id WHERE t.file_path = ? AND e.type IN ('CALLS', 'IMPORTS', 'USAGE', 'WRITES', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'OVERRIDE', 'DECORATES', 'TESTS', 'TESTS_FILE', 'FILE_CHANGES_WITH', 'HTTP_CALLS', 'CONFIGURES', 'DEPENDS_ON', 'REFERENCES_FILE') AND s.file_path != '' AND s.file_path NOT LIKE '%.md'"
+  );
+  const reverseCochangeStmt = h.db.prepare(
+    "SELECT DISTINCT t.file_path AS file, e.type AS edgeType, s.name AS sym, e.properties AS props FROM edges e JOIN nodes s ON e.source_id = s.id JOIN nodes t ON e.target_id = t.id WHERE s.file_path = ? AND e.type = 'FILE_CHANGES_WITH' AND t.file_path != '' AND t.file_path NOT LIKE '%.md'"
   );
   for (const sf of selfFilesSet) {
     for (const r of fileEdgeStmt.all(sf)) {
@@ -413,15 +501,22 @@ export function queryCbmImpactGraph(projectRoot, selfFilesSet, rawTargets = [], 
         hits.push({ file: r.file, token: r.sym || sf, kind: `cbm-${r.edgeType.toLowerCase()}`, line: Number(parseJsonProps(r.props).line || 1) });
       }
     }
+    try {
+      for (const r of reverseCochangeStmt.all(sf)) {
+        if (!selfFilesSet.has(r.file)) {
+          hits.push({ file: r.file, token: r.sym || sf, kind: 'cbm-file_changes_with', line: 1 });
+        }
+      }
+    } catch { /* ignore if minimal synthetic db */ }
   }
   const symStmt = h.db.prepare(
-    "SELECT DISTINCT s.file_path AS file, t.name AS sym, e.properties AS props FROM edges e JOIN nodes s ON e.source_id = s.id JOIN nodes t ON e.target_id = t.id WHERE e.type = 'CALLS' AND t.name = ? AND s.file_path != ''"
+    "SELECT DISTINCT s.file_path AS file, e.type AS edgeType, t.name AS sym, e.properties AS props FROM edges e JOIN nodes s ON e.source_id = s.id JOIN nodes t ON e.target_id = t.id WHERE e.type IN ('CALLS', 'USAGE', 'WRITES', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'OVERRIDE', 'DECORATES', 'TESTS') AND t.name = ? AND s.file_path != ''"
   );
   for (const rt of rawTargets) {
     if (rt.includes('/') || rt.startsWith('#')) continue;
     for (const r of symStmt.all(rt)) {
       if (!selfFilesSet.has(r.file)) {
-        hits.push({ file: r.file, token: r.sym, kind: 'cbm-calls', line: Number(parseJsonProps(r.props).line || 1) });
+        hits.push({ file: r.file, token: r.sym, kind: `cbm-${String(r.edgeType || 'calls').toLowerCase()}`, line: Number(parseJsonProps(r.props).line || 1) });
       }
     }
   }

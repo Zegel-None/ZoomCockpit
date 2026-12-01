@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { analyzeImpactRadar, cmdImpact, openCbmGraphHandle, parseBudgetOption } from '../core/index.mjs';
+import { analyzeImpactRadar, cmdImpact, getLastCbmDiagnostic, openCbmGraphHandle, parseBudgetOption } from '../core/index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
 
 function reference(file, kind, relation, hit) {
@@ -52,13 +52,34 @@ export function cmdCockpitImpact(root, opts = {}) {
   const budgetOpt = parseBudgetOption(opts.budget);
   if (!budgetOpt.ok) return { exitCode: 3, stderr: budgetOpt.stderr };
   const targets = Array.isArray(opts.targets) ? opts.targets : [];
-  if (targets.length === 0) return cmdImpact(root, opts);
+  if (targets.length === 0 && !opts.diff) return cmdImpact(root, opts);
   const budget = budgetOpt.value ?? 4000;
   const handle = openCbmGraphHandle(root, { timeoutMs: 8000 });
   const impact = analyzeImpactRadar(root, targets, { ...opts, handle, includeTestCalls: true });
   if (impact.exitCode !== 0) return { exitCode: impact.exitCode, stderr: impact.error };
+  const degradedReason = !handle ? (getLastCbmDiagnostic()?.reason || undefined) : undefined;
+  if (impact.status === 'clean_worktree') {
+    const cleanRes = compactResponse({
+      status: 'clean_worktree',
+      index: handle ? 'available' : 'unavailable',
+      ...(degradedReason ? { degradedReason } : {}),
+      production: 0,
+      tests: 0,
+      results: [],
+      omitted: 0
+    }, budget);
+    return { ...cleanRes, impact };
+  }
   const { results, production, tests } = impactRows(impact);
-  const fields = { status: results.length ? 'ok' : 'no_matches', index: handle ? 'available' : 'unavailable', production, tests };
+  const fields = {
+    status: results.length ? 'ok' : 'no_matches',
+    index: handle ? 'available' : 'unavailable',
+    ...(degradedReason ? { degradedReason } : {}),
+    production,
+    tests,
+    ...(impact.hubRisk?.level === 'high' ? { hubRisk: impact.hubRisk } : {}),
+    ...(impact.residualWarnings?.length ? { residualWarnings: impact.residualWarnings } : {})
+  };
   const rendered = results.length
     ? packCompactResults(results, budget, fields)
     : compactResponse({ ...fields, results: [], omitted: 0 }, budget);

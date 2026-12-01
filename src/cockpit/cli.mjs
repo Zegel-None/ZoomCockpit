@@ -11,20 +11,20 @@ const BOOL_FLAGS = new Set([
   'json', 'compact', 'evidence', 'relocate-identical', 'help', 'h', 'skeleton', 'source',
   'stubs', 'decisions', 'full', 'trace', 'check', 'require-root', 'include-tests',
   'include-aux', 'context-pack', 'with-symbols', 'rerank', 'no-rerank', 'no-semantic',
-  'zero-model', 'skip-models'
+  'zero-model', 'skip-models', 'diff'
 ]);
 
 export const STANDALONE_HELP = [
-  'ZoomCockpit · 100% 本地离线代码知识图谱与混合神经符号三级变焦驾驶舱（CLI + 常驻 stdio MCP + 宿主原生插件）',
+  'ZoomCockpit · 100% 本地离线代码知识图谱与影响面驾驶舱（默认零模型极速运行 · CLI + 常驻 stdio MCP + 原生插件）',
   '',
   '用法：zoom-cockpit <命令> [参数] [--root <仓库路径>]',
-  '  brief [--focus <文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口或任务焦点地图',
+  '  brief [--focus auto|<文件或任务>] [--budget <tok>] [--json] [--out <file>]  生成全局根视口、压缩续接工作集或任务焦点地图',
   '  locate "<任务描述>" [--budget <tok>] [--k <n>] [--intent auto|explore|test|impact|trace] [--changed <f,...>] [--exclude-seen <f,...>] [--include-tests] [--include-aux] [--context-pack] [--json|--compact [--with-symbols] [--anchor <file> [--anchor-mode outgoing|both]]] [--rerank|--no-rerank|--no-semantic|--zero-model [--rerank-top <n>]]',
-  '  zoom <目标> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
+  '  zoom <目标...> [--skeleton [--compact [--symbol <name>]]] [--source [--compact [--expect-sha256 <hash>]]] [--budget <tok>]',
   '  zoom <文件> --source --compact --symbol <精确名称> [--evidence]  读取唯一符号的源码范围',
   '  zoom <文件:起-止> --source --compact [--evidence | --prior-evidence-id <id> [--relocate-identical] [--recover-symbol <name>]]',
-  '  impact <文件|符号|路由|配置文件...> [--budget <tok>] [--json|--compact]  分析多跳调用链与关联单测命令',
-  '  setup [--check] [--dir <安装目录>] [--models-dir <模型缓存目录>] [--model-dir <离线模型源目录>] [--mirror <镜像URL>] [--skip-models] [--json]  检测或自动安装 CBM 图谱引擎与本地多语言量化 ONNX 双模型（含推理冒烟自检）',
+  '  impact [<文件|符号|路由|配置文件...>] [--diff [--base-ref <ref>]] [--budget <tok>] [--json|--compact]  改前防炸 / 改后残留审计与精准跑测命令',
+  '  setup [--check] [--dir <安装目录>] [--models-dir <模型缓存目录>] [--model-dir <离线模型源目录>] [--mirror <镜像URL>] [--skip-models] [--json]  检测或自动安装 CBM 图谱引擎（可选下载 ONNX 双模型）',
   '  mcp [--root <仓库路径>] [--require-root]                 启动常驻热内存 stdio MCP 服务（暴露 brief/locate/zoom/impact）'
 ].join('\n');
 
@@ -122,8 +122,14 @@ export function dispatchCockpitCommand(argv, defaultRoot = process.cwd(), extraO
   }
   if (cmd === 'impact') {
     return cmdCockpitImpact(root, {
-      targets: pos.slice(1), json: Boolean(flags.json), compact: Boolean(flags.compact), budget: flags.budget,
-      adapterId: adapter.id, cliPrefix: adapter.cliPrefix
+      targets: pos.slice(1),
+      diff: Boolean(flags.diff),
+      baseRef: typeof flags['base-ref'] === 'string' ? flags['base-ref'] : undefined,
+      json: Boolean(flags.json),
+      compact: Boolean(flags.compact),
+      budget: flags.budget,
+      adapterId: adapter.id,
+      cliPrefix: adapter.cliPrefix
     });
   }
   if (cmd === 'setup' && flags.check) {

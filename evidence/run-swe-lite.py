@@ -560,7 +560,7 @@ def main():
         "median_locate_ms": round(median(r["locate_ms"] for r in records), 1) if records else None,
         "median_checkout_s": round(median(r["checkout_s"] for r in records), 1) if records else None,
         "median_cold_index_ms": round(median(r["cold_index_ms"] for r in records), 1) if records else None,
-        "median_prod_files": round(median(r["prod_files"] for r in records if r.get("prod_files")), 0) if records else None,
+        "median_prod_files": (lambda vals: round(median(vals), 0) if vals else None)([r["prod_files"] for r in records if r.get("prod_files")]),
         "repos": dict(Counter(r["repo"] for r in records)),
         "zoom_locate": {
             "file": eval_level(scored, "files", "file", (1, 3, 5)),

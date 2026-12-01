@@ -6,6 +6,7 @@ export * from './cockpit/cockpit-budget.mjs';
 export * from './cockpit/cockpit-render.mjs';
 export * from './cockpit/cockpit-source.mjs';
 export * from './cockpit/cockpit-locate.mjs';
+export * from './cockpit/cockpit-impact.mjs';
 export * from './cockpit/cockpit-commands.mjs';
 export * from './cockpit/cockpit-mcp.mjs';
 export * from './cockpit/cli.mjs';

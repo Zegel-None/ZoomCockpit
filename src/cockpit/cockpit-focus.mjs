@@ -2,9 +2,11 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  analyzeImpactRadar,
   buildFileSkeleton,
   buildLightweightRankGraph,
   collectRankCandidateFiles,
+  detectGitDirtyFiles,
   explainRank,
   getSeedMeta,
   loadRankGraph,
@@ -55,51 +57,89 @@ function summarizeFileSymbols(root, file, query, handle, functionsByFile = null,
     .map((line) => line.trim().slice(0, 72));
 }
 
-function buildFocusCandidates(root, rawFocus, handle, k = 10) {
-  const fileSeeds = parseFocusFileSeeds(root, rawFocus);
-  const mode = fileSeeds.length > 0 ? 'files' : 'query';
+function buildFileSeedsFocus(root, fileSeeds, handle, k, modeName = 'files') {
   const graph = loadRankGraph(root, { handle }) || buildLightweightRankGraph(root, collectRankCandidateFiles(root, null));
-
-  if (mode === 'files') {
-    const w = 1 / fileSeeds.length;
-    const seeds = new Map(fileSeeds.map((f) => [f, w]));
-    if (graph && graph.files?.length > 0) {
-      const vec = personalizedPageRank(graph, seeds, { alpha: 0.15 });
-      const seedSet = new Set(fileSeeds);
-      const list = [];
-      for (let i = 0; i < graph.files.length; i++) {
-        if (vec[i] > 0) list.push({ file: graph.files[i], score: vec[i], isSeed: seedSet.has(graph.files[i]) });
-      }
-      list.sort((a, b) => Number(b.isSeed) - Number(a.isSeed) || b.score - a.score || a.file.localeCompare(b.file));
-      return {
-        mode,
-        engine: handle ? 'cbm_ppr' : 'repomap_lite_ppr',
-        files: list.slice(0, k).map((item) => {
-          const exp = explainRank(graph, seeds, item.file);
-          const rel = exp.isSeed
-            ? 'focus-seed'
-            : (exp.via[0] ? `via ${exp.via[0].from} (${exp.via[0].type})` : 'graph-neighbor');
-          return {
-            file: item.file,
-            score: Number(item.score.toFixed(6)),
-            relation: rel,
-            symbols: summarizeFileSymbols(root, item.file, '', handle)
-          };
-        })
-      };
+  const w = 1 / fileSeeds.length;
+  const seeds = new Map(fileSeeds.map((f) => [f, w]));
+  if (graph && graph.files?.length > 0) {
+    const vec = personalizedPageRank(graph, seeds, { alpha: 0.15 });
+    const seedSet = new Set(fileSeeds);
+    const list = [];
+    for (let i = 0; i < graph.files.length; i++) {
+      if (vec[i] > 0) list.push({ file: graph.files[i], score: vec[i], isSeed: seedSet.has(graph.files[i]) });
     }
+    list.sort((a, b) => Number(b.isSeed) - Number(a.isSeed) || b.score - a.score || a.file.localeCompare(b.file));
     return {
-      mode,
-      engine: 'direct_files',
-      files: fileSeeds.slice(0, k).map((file) => ({
-        file,
-        score: Number((1 / fileSeeds.length).toFixed(6)),
-        relation: 'focus-seed',
-        symbols: summarizeFileSymbols(root, file, '', null)
-      }))
+      mode: modeName,
+      engine: handle ? 'cbm_ppr' : 'repomap_lite_ppr',
+      files: list.slice(0, k).map((item) => {
+        const exp = explainRank(graph, seeds, item.file);
+        const rel = exp.isSeed
+          ? (modeName === 'auto_git_diff' ? 'dirty-working-set' : 'focus-seed')
+          : (exp.via[0] ? `via ${exp.via[0].from} (${exp.via[0].type})` : 'graph-neighbor');
+        return {
+          file: item.file,
+          score: Number(item.score.toFixed(6)),
+          relation: rel,
+          symbols: summarizeFileSymbols(root, item.file, '', handle)
+        };
+      })
+    };
+  }
+  return {
+    mode: modeName,
+    engine: 'direct_files',
+    files: fileSeeds.slice(0, k).map((file) => ({
+      file,
+      score: Number((1 / fileSeeds.length).toFixed(6)),
+      relation: modeName === 'auto_git_diff' ? 'dirty-working-set' : 'focus-seed',
+      symbols: summarizeFileSymbols(root, file, '', null)
+    }))
+  };
+}
+
+function buildFocusCandidates(root, rawFocus, handle, k = 10) {
+  if (String(rawFocus || '').trim().toLowerCase() === 'auto') {
+    const dirtyFiles = detectGitDirtyFiles(root);
+    if (dirtyFiles.length === 0) {
+      return { mode: 'auto_clean', engine: 'git_status', dirtyFiles: [], files: [], recovery: null };
+    }
+    const base = buildFileSeedsFocus(root, dirtyFiles.slice(0, 12), handle, k, 'auto_git_diff');
+    const impact = analyzeImpactRadar(root, dirtyFiles.slice(0, 12), { handle, diff: true, includeTestCalls: false });
+    const suggestedCommands = impact.exitCode === 0
+      ? [
+          impact.suggestedVitestCommand,
+          impact.suggestedPytestCommand,
+          impact.suggestedGoTestCommand,
+          impact.suggestedCargoTestCommand,
+          ...(impact.suggestedFixtureCommands || [])
+        ].filter(Boolean)
+      : [];
+    return {
+      ...base,
+      dirtyFiles,
+      recovery: {
+        dirtyCount: dirtyFiles.length,
+        affectedProdCount: impact.affectedProdFiles?.length || 0,
+        affectedTestCount: new Set([
+          ...(impact.affectedTests || []),
+          ...(impact.transitiveTests || []),
+          ...(impact.multiHopTests || [])
+        ].map((t) => t.file)).size,
+        residualWarningCount: impact.residualWarnings?.length || 0,
+        hubRiskLevel: impact.hubRisk?.level || 'normal',
+        suggestedCommands
+      }
     };
   }
 
+  const fileSeeds = parseFocusFileSeeds(root, rawFocus);
+  if (fileSeeds.length > 0) {
+    return buildFileSeedsFocus(root, fileSeeds, handle, k, 'files');
+  }
+
+  const mode = 'query';
+  const graph = loadRankGraph(root, { handle }) || buildLightweightRankGraph(root, collectRankCandidateFiles(root, null));
   const seeds = scoreSeeds(root, rawFocus, { handle, stableFtsTies: true });
   const seedMeta = getSeedMeta(seeds);
   if (graph && graph.files?.length > 0 && seeds.size > 0) {
@@ -168,10 +208,24 @@ export function renderFocusBrief(idx, cbm, opts = {}, budgetValue = null) {
   const lines = [
     `# ${idx.atlas.project.name} · 任务焦点地图（Zoom-0 Focus Brief）`,
     `> HEAD：\`${idx.gitHead}\` | 模块 \`${idx.atlas.project.moduleCount}\` 个 | 焦点引擎：\`${focus.engine}\`（mode=\`${focus.mode}\`）`,
-    '',
-    `## 1. 任务焦点邻域（Focus: \`${focusInput}\`）`
+    ''
   ];
-  if (focus.files.length === 0) {
+
+  if (focus.mode === 'auto_git_diff' && focus.recovery) {
+    const rec = focus.recovery;
+    lines.push(
+      '## 0. 压缩续接状态恢复（Active Working Set · Git Diff）',
+      `- 未提交变更文件（${rec.dirtyCount} 个）：${focus.dirtyFiles.slice(0, 8).map((f) => `\`${f}\``).join(' · ')}`,
+      `- 未验证影响面：生产波及 ${rec.affectedProdCount} | 精准单测 ${rec.affectedTestCount} | 残留预警 ${rec.residualWarningCount}${rec.hubRiskLevel === 'high' ? ' | **[hub:escalate-tests]**' : ''}`,
+      `- 建议立即审计：\`${cli} impact --diff\`${rec.suggestedCommands.length ? ` | 优先跑测：\`${rec.suggestedCommands.join(' && ')}\`` : ''}`,
+      ''
+    );
+  }
+
+  lines.push(`## 1. 任务焦点邻域（Focus: \`${focusInput}\`）`);
+  if (focus.mode === 'auto_clean') {
+    lines.push('- 工作区干净（无未提交 git 变更）。可传入关键词或文件路径（如 `--focus "auth,src/auth.ts"`）或直接执行全局 `brief`。');
+  } else if (focus.files.length === 0) {
     lines.push('- 未命中焦点候选，请尝试更换关键词或先执行全局 `brief` 查看顶层目录组。');
   } else {
     for (const item of focus.files) {
@@ -190,7 +244,7 @@ export function renderFocusBrief(idx, cbm, opts = {}, budgetValue = null) {
   if (hubLines.length > 0) {
     lines.push('', '## 2. 全局承重枢纽速览（Kneedle Hubs）', ...hubLines);
   }
-  lines.push('', `> 下钻骨架：\`${cli} zoom <文件> --skeleton\` | 查影响面：\`${cli} impact <文件>\``);
+  lines.push('', `> 下钻骨架：\`${cli} zoom <文件> --skeleton\` | 查影响面：\`${cli} impact --diff\` 或 \`${cli} impact <文件>\``);
 
   const effectiveBudget = budgetValue ?? 3000;
   const view = finalizeCliTextView(lines.join('\n'), effectiveBudget, `${cli} brief --focus "${focusInput}"`);

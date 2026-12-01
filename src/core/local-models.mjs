@@ -53,11 +53,18 @@ export function resolveLocalModelsDir(customDir = null) {
   return join(homedir(), '.cache', 'zoom-cockpit', 'models');
 }
 
+const TRUE_ENV_RE = /^(?:1|true|yes|on|enabled)$/i;
+
 export function isLocalModelsRuntimeEnabled(opts = {}) {
-  if (opts.localModels === false || opts.rerank === false && opts.semanticRecall === false) return false;
-  const rawEnv = String(process.env.COCKPIT_LOCAL_MODELS || '').trim();
-  if (rawEnv && FALSE_ENV_RE.test(rawEnv)) return false;
-  return true;
+  if (opts.localModels === false || (opts.rerank === false && opts.semanticRecall === false)) return false;
+  const rawLocal = String(process.env.COCKPIT_LOCAL_MODELS || '').trim();
+  const rawEnable = String(process.env.COCKPIT_ENABLE_ONNX || '').trim();
+  if (rawLocal && FALSE_ENV_RE.test(rawLocal)) return false;
+  if (rawEnable && FALSE_ENV_RE.test(rawEnable)) return false;
+  if (opts.localModels === true || opts.rerank === true || opts.semanticRecall === true) return true;
+  if (rawEnable && TRUE_ENV_RE.test(rawEnable)) return true;
+  if (rawLocal && TRUE_ENV_RE.test(rawLocal)) return true;
+  return false;
 }
 
 function findOnnxFileInModelDir(modelDir) {

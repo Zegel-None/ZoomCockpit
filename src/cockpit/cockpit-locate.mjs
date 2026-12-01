@@ -1,11 +1,12 @@
 // Task-semantic codebase localization command (SQLite FTS5 + Symbol-Level IDF-PPR + Unweighted Cormack RRF(k=60) + Token budget packer)
 import {
   analyzeImpactRadar, buildFileSkeleton, buildLightweightRankGraph, buildPrecisionContextPack,
-  checkLocalModelsStatus, estimateTokens, explainRank, extractQuerySignals, getSeedMatchedTerms,
-  getSeedMeta, isLocalModelsRuntimeEnabled, listAnchorNeighborhood, loadRankGraph,
-  openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesLocal,
-  rerankCandidatesWithApi, resolveLocateCbmTimeoutMs, resolveRerankerConfig, scoreSeeds,
-  scoreSymbolSeeds, searchRepoStaticSemantic, searchWithRgFallback, tokenizeRankQuery
+  checkLocalModelsStatus, estimateTokens, explainRank, extractQuerySignals, getLastCbmDiagnostic,
+  getSeedMatchedTerms, getSeedMeta, isLocalModelsRuntimeEnabled, listAnchorNeighborhood,
+  loadRankGraph, openCbmGraphHandle, rankCandidatesRrf, rankFileSymbols, rerankCandidatesLocal,
+  rerankCandidatesWithApi, resolveLocateCbmTimeoutMs, resolveRerankerConfig,
+  scoreGitCommitHistoryChannel, scoreSeeds, scoreSymbolSeeds, searchRepoStaticSemantic,
+  searchWithRgFallback, tokenizeRankQuery
 } from '../core/index.mjs';
 import { resolveCockpitAdapter } from './cockpit-index.mjs';
 import { compactResponse, packCompactResults } from './cockpit-compact.mjs';
@@ -215,6 +216,7 @@ function clRankCandidates(graph, seeds, alpha, k, opts = {}) {
     seeds,
     symbolRanked: opts.symbolRanked || null,
     semanticRanked: opts.semanticRanked || null,
+    commitRanked: opts.commitRanked || null,
     signals: opts.signals || null,
     intent: opts.intent || 'explore',
     alpha,
@@ -405,6 +407,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
   const handle = openCbmGraphHandle(projectRoot, { timeoutMs: cbmTimeoutMs });
   const graph = loadRankGraph(projectRoot, { handle, includeTests: intentOpt.includeTests, timeoutMs: cbmTimeoutMs });
   if (!graph) {
+    const degradedReason = getLastCbmDiagnostic()?.reason || 'cbm_unavailable';
     if (opts.anchor === undefined || opts.anchorMode === 'both') {
       const rg = searchWithRgFallback(projectRoot, query, {
         k: effectiveK,
@@ -416,10 +419,16 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
       if (rg) {
         let rgRanked = rg;
         let liteGraph = null;
-        if (rg.files.length > 0 && rg.files.length <= 2500 && (rg.seeds.size > 0 || deferEmptyToSemantic)) {
+        const commitRanked = scoreGitCommitHistoryChannel(
+          projectRoot,
+          tokenizeRankQuery(signals?.purifiedQuery || query),
+          rg.files
+        );
+        if (rg.files.length > 0 && rg.files.length <= 2500 && (rg.seeds.size > 0 || commitRanked.length > 0 || deferEmptyToSemantic)) {
           liteGraph = buildLightweightRankGraph(projectRoot, rg.files, { includeTests: intentOpt.includeTests });
-          if (rg.seeds.size > 0) {
+          if (rg.seeds.size > 0 || commitRanked.length > 0) {
             rgRanked = clRankCandidates(liteGraph, rg.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
+              commitRanked,
               signals,
               intent: intentOpt.intent,
               excludeFiles: opts.excludeSeen,
@@ -430,13 +439,17 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
         const mergedRg = clMergeChangedImpact(projectRoot, intentOpt.changed, rgRanked, effectiveK, null);
         if (!mergedRg.topSlice.length && !deferEmptyToSemantic) {
           return {
-            earlyResponse: clBuildEmptyLocateResponse(query, signals, opts, budgetOpt.value, { mode: 'rg_fallback' })
+            earlyResponse: clBuildEmptyLocateResponse(query, signals, opts, budgetOpt.value, {
+              mode: 'rg_fallback',
+              degraded: true,
+              degradedReason
+            })
           };
         }
         return {
           t0, adapter, query, budget: budgetOpt.value, k: kOpt.value, effectiveK, intentOpt, signals,
-          handle: null, graph: liteGraph, candidateFiles: rg.files, symRanked: [],
-          seeds: rg.seeds, ranked: mergedRg, isFallback: true,
+          handle: null, graph: liteGraph, candidateFiles: rg.files, symRanked: [], commitRanked,
+          seeds: rg.seeds, ranked: mergedRg, isFallback: true, degradedReason,
           anchorFallback: opts.anchor !== undefined ? 'index_unavailable' : undefined,
           elapsedMs: Number((performance.now() - t0).toFixed(2))
         };
@@ -444,8 +457,8 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
     }
     return {
       earlyResponse: opts.compact
-        ? compactResponse({ status: 'index_unavailable', fallback: 'workspace_search' }, budgetOpt.value, 3)
-        : { exitCode: 3, stderr: `缺少 CBM 图谱索引（codebase-memory-mcp 未就绪），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` }
+        ? compactResponse({ status: 'index_unavailable', degraded: true, degradedReason, fallback: 'workspace_search' }, budgetOpt.value, 3)
+        : { exitCode: 3, stderr: `缺少 CBM 图谱索引（${degradedReason}），请先运行 ${adapter.cliPrefix} setup 安装图谱引擎。` }
     };
   }
   if (opts.anchor !== undefined) {
@@ -476,9 +489,15 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
         excludeFiles: opts.excludeSeen
       })
     : { ranked: [] };
-  let ranked = (seeds.size > 0 || symRes.ranked.length > 0 || signals.explicitPaths.length > 0 || signals.stackFiles.length > 0)
+  const commitRanked = scoreGitCommitHistoryChannel(
+    projectRoot,
+    tokenizeRankQuery(signals?.purifiedQuery || query),
+    graph.files
+  );
+  let ranked = (seeds.size > 0 || symRes.ranked.length > 0 || commitRanked.length > 0 || signals.explicitPaths.length > 0 || signals.stackFiles.length > 0)
     ? clRankCandidates(graph, seeds, opts.alpha ?? STANDARD_PPR_ALPHA, effectiveK, {
         symbolRanked: symRes.ranked,
+        commitRanked,
         signals,
         intent: intentOpt.intent,
         excludeFiles: opts.excludeSeen,
@@ -495,7 +514,7 @@ function clComputeLocatePlan(projectRoot, opts, poolKOverride = null, { deferEmp
   }
   return {
     t0, adapter, query, budget: budgetOpt.value, k: kOpt.value, effectiveK, intentOpt, signals,
-    handle, graph, candidateFiles: graph.files, symRanked: symRes.ranked,
+    handle, graph, candidateFiles: graph.files, symRanked: symRes.ranked, commitRanked,
     seeds, ranked: ranked || { total: 0, topSlice: [], pprSymbolsByFile: new Map() }, isFallback: false,
     elapsedMs: Number((performance.now() - t0).toFixed(2))
   };
@@ -593,8 +612,11 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
   const diagnosticsObj = opts.diagnostics ? { diagnostics: clBuildDiagnostics(projectRoot, plan, trimmedSlice, extraMeta) } : {};
 
   if (isFallback) {
+    const degradedReason = plan.degradedReason || 'cbm_unavailable';
     const compactExtra = {
       mode: 'rg_fallback',
+      degraded: true,
+      degradedReason,
       ...(intentOpt.intent !== 'explore' ? { intent: intentOpt.intent } : {}),
       ...(anchorFallback ? { anchorFallback } : {}),
       ...extraMeta
@@ -615,7 +637,7 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
     });
     const singleLineQuery = query.replace(/[\r\n\t]+/g, ' ').trim();
     const safeQuery = singleLineQuery.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    const tag = extraMeta.reranked ? ' [rg_fallback+rerank]' : ' [rg_fallback]';
+    const tag = extraMeta.reranked ? ` [rg_fallback:${degradedReason}+rerank]` : ` [rg_fallback:${degradedReason}]`;
     const header = `${clBuildHeader(safeQuery, seeds.size, candidates.length, trimmedRanked.total, budget)}${tag}`;
     const footerLines = clBuildFooterLines(candidates[0], adapter);
     const packed = clPackCandidates(candidates, header, safeQuery, budget, footerLines);
@@ -624,8 +646,8 @@ function clRenderLocatePlan(projectRoot, plan, opts, extraMeta = {}) {
     }
     const structuredResults = packed.kept.map(({ file, score, contract, reason }) => ({ file, score: Number(score.toFixed(6)), contract, reason }));
     const rawOut = !opts.json
-      ? { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj }
-      : { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', ...extraMeta, ...diagnosticsObj };
+      ? { exitCode: 0, stdout: packed.renderedText, results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', degraded: true, degradedReason, ...extraMeta, ...diagnosticsObj }
+      : { exitCode: 0, stdout: JSON.stringify({ query, mode: 'rg_fallback', degraded: true, degradedReason, ...extraMeta, results: structuredResults, omitted: packed.omitted, tokens: packed.tokens }, null, 2), results: structuredResults, tokens: packed.tokens, mode: 'rg_fallback', degraded: true, degradedReason, ...extraMeta, ...diagnosticsObj };
     return clAttachContextPackIfRequested(rawOut, projectRoot, plan, opts, trimmedSlice);
   }
 
@@ -699,6 +721,7 @@ export async function cmdLocateAsync(projectRoot, opts = {}) {
       let fused = clRankCandidates(plan.graph, plan.seeds, opts.alpha ?? STANDARD_PPR_ALPHA, plan.effectiveK, {
         symbolRanked: plan.symRanked,
         semanticRanked: semRes.ranked,
+        commitRanked: plan.commitRanked,
         signals: plan.signals,
         intent: plan.intentOpt.intent,
         excludeFiles: opts.excludeSeen,
@@ -712,7 +735,13 @@ export async function cmdLocateAsync(projectRoot, opts = {}) {
   }
 
   if (!activeRanked?.topSlice?.length) {
-    return clBuildEmptyLocateResponse(plan.query, plan.signals, opts, plan.budget, plan.isFallback ? { mode: 'rg_fallback' } : {});
+    return clBuildEmptyLocateResponse(
+      plan.query,
+      plan.signals,
+      opts,
+      plan.budget,
+      plan.isFallback ? { mode: 'rg_fallback', degraded: true, degradedReason: plan.degradedReason || 'cbm_unavailable' } : {}
+    );
   }
 
   // Stage 4: Cross-Encoder Reranking (Local ONNX INT8 default when installed, or explicit external endpoint)

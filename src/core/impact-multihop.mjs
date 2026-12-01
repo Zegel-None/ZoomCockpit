@@ -87,7 +87,8 @@ function queryCbmReverseImportAdj(handle) {
       FROM edges e
       JOIN nodes s ON s.id = e.source_id
       JOIN nodes t ON t.id = e.target_id
-      WHERE e.type = 'IMPORTS' AND e.project = ?
+      WHERE e.type IN ('IMPORTS', 'INHERITS', 'IMPLEMENTS', 'OVERRIDES', 'OVERRIDE', 'DECORATES', 'TESTS', 'TESTS_FILE', 'CONFIGURES', 'DEPENDS_ON')
+        AND e.project = ?
         AND s.file_path != '' AND t.file_path != '' AND s.file_path != t.file_path
       ORDER BY s.file_path ASC
     `).all(handle.project);
